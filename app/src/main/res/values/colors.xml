@@ -1,0 +1,6 @@
+<resources>
+<color name="mu_primary">#2457D6</color><color name="mu_on_primary">#FFFFFF</color>
+<color name="mu_background">#F6F7F9</color><color name="mu_surface">#FFFFFF</color>
+<color name="mu_on_surface">#171B24</color><color name="mu_muted">#5F6775</color>
+<color name="mu_selected">#E0E8FD</color>
+</resources>
