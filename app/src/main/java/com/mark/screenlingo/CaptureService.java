@@ -137,8 +137,7 @@ public final class CaptureService extends Service {
         try {
             createChannel();
             Notification n = notification("正在初始化屏幕翻译");
-            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-            else startForeground(NOTICE, n);
+            startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             screenEnabled=prefs.getBoolean("screen_enabled",true);
             if(!screenEnabled&&(!SourceLanguage.selected(prefs).supportsVoice()||!prefs.getBoolean("voice_enabled",false))){terminate("未选择翻译方式");return START_NOT_STICKY;}
             running = true;
@@ -242,7 +241,7 @@ public final class CaptureService extends Service {
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE |
                         WindowManager.LayoutParams.FLAG_SECURE,
                 PixelFormat.TRANSLUCENT);
-        overlayParams.gravity = Gravity.TOP | Gravity.LEFT;
+        overlayParams.gravity = Gravity.getAbsoluteGravity(Gravity.TOP | Gravity.START, View.LAYOUT_DIRECTION_LTR);
         if(Build.VERSION.SDK_INT>=30){
             overlayParams.setFitInsetsTypes(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             overlayParams.setFitInsetsIgnoringVisibility(true);
@@ -276,7 +275,7 @@ public final class CaptureService extends Service {
         if(overlay.getMaxLines()!=maxLines)overlay.setMaxLines(maxLines);
         OverlayGeometry geo=OverlayGeometry.place(safeW,safeH,dp(12),dp(100),Math.max(dp(44),overlay.getHeight()),40+width,x,y);
         boolean changed=overlayParams.width!=geo.width||overlayParams.x!=geo.x||overlayParams.y!=geo.y;
-        overlayParams.gravity=Gravity.TOP|Gravity.LEFT;overlayParams.width=geo.width;overlayParams.x=geo.x;overlayParams.y=geo.y;
+        overlayParams.gravity=Gravity.getAbsoluteGravity(Gravity.TOP|Gravity.START, View.LAYOUT_DIRECTION_LTR);overlayParams.width=geo.width;overlayParams.x=geo.x;overlayParams.y=geo.y;
         if(changed&&overlay.isAttachedToWindow())try{windowManager.updateViewLayout(overlay,overlayParams);}catch(Exception ignored){}
     }
 
@@ -475,7 +474,7 @@ public final class CaptureService extends Service {
     private void startVoiceRecognition(){
         if(ended||!modelReady||!activeLanguage.supportsVoice()||!prefs.getBoolean("voice_enabled",false)||projection==null)return;
         stopVoiceRecognition();
-        if(Build.VERSION.SDK_INT<29||checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             updateNotice("系统音频识别未授权，请重新启动");return;
         }
         final PlaybackSpeech speech=new PlaybackSpeech();playbackSpeech=speech;

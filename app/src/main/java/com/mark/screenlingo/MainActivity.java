@@ -4,6 +4,7 @@ import android.Manifest;
 import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -38,27 +39,35 @@ import com.google.mlkit.nl.translate.*;
 public final class MainActivity extends AppCompatActivity {
     static final String PREFS = "settings";
     static final int OVERLAY = 10, PROJECTION = 11, NOTIFY = 12, AUDIO = 13, IMPORT_MODEL = 14, IMPORT_BACKGROUND = 15;
-    private static final int HOME=0, TRANSLATE=1, SETTINGS=2, API_LIST=3, API_EDIT=4, ABOUT=5, SET_LANGUAGE=6, SET_APPEARANCE=7, SET_SUBTITLE=8, SET_MODELS=9, SET_AUDIO=10, SET_PRIVACY=11;
+    private static final int HOME=0, TRANSLATE=1, SETTINGS=2, API_LIST=3, API_EDIT=4, ABOUT=5, SET_LANGUAGE=6, SET_APPEARANCE=7, SET_SUBTITLE=8, SET_MODELS=9, SET_AUDIO=10, SET_PRIVACY=11, WELCOME=12;
     static volatile boolean ownUiVisible;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, homeSummary, screenResult, voiceResult, engineSummary;
     private LinearLayout page, body;
-    private FrameLayout root,contentHost;
+    private FrameLayout root,backdropHost,contentHost;
     private View modelSettingsAnchor, speechSettingsAnchor;
     private NavigationChrome navigation;
+    private PageTransition pageTransition;
     private boolean dark;
     private LinearLayout shellColumn;
-    private Button manualSourceButton,manualTargetButton,sourceButton,targetButton;
-    private TextView manualOriginalView;
+    private Button sourceButton,targetButton;
     private ScrollView scroll;
-    private int currentPage=HOME;
+    private int currentPage=HOME, detailReturnPage=SETTINGS;
+    private int welcomeStep=0,modelDownload=-1,modelQueryGeneration=0;
+    private boolean modelInventoryKnown,modelQueryInFlight;
+    private final java.util.Set<String> installedPacks=new java.util.HashSet<>();
+    private final TextView[] packStatus=new TextView[3];
+    private final Button[] packButton=new Button[3];
+    private final ProgressBar[] packProgress=new ProgressBar[3];
+    private TextView packSummary;
+    private Button welcomeNext;
+    private com.example.liquidglass.LiquidGlassView newChatGlass;
     private boolean importing, downloadingSpeech, testing, testingLocal, importingBackground, starting;
-    private Button start, stop;
-    private Switch screenMode, voiceMode;
+    private Button start;
+    private SwitchCompat screenMode, voiceMode;
     private RadioGroup engineGroup, languageGroup, targetGroup, manualSourceGroup,manualTargetGroup;
-    private TextView manualResultView,manualStatusView;
     private EditText manualInput;
-    private Button manualButton;
+    private ImageButton manualButton;
     private Translator manualTranslator;
     private boolean manualBusy;
     private String manualDraft="",manualResult="",manualStatus="";
@@ -73,6 +82,31 @@ public final class MainActivity extends AppCompatActivity {
     private final java.util.concurrent.ExecutorService wallpaperWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private java.util.concurrent.Future<?> blurJob;
     private int blurGeneration,secureGeneration;
+    private FrameLayout homeOverlay,drawerLayer;
+    private FrameLayout drawerSurface;
+    private com.example.liquidglass.LiquidGlassView drawerGlass;
+    private LinearLayout composerInputRow,composerActions;
+    
+    private boolean drawerClosing;
+    private LinearLayout chatStream;
+    private TextView greeting, composerStatus;
+    private Button composerLanguage;
+
+    private FrameLayout optionLayer;
+    private GlassOptionSheet optionSheet;
+    private com.example.liquidglass.LiquidGlassView optionGlass;
+    private int optionGeneration;
+    private boolean optionWaiting,optionClosing,optionRestoreIme,imeAnimating;
+    private TranslationHistory history=new TranslationHistory();
+    private TextView pendingResultView,pendingSourceView;
+    private TranslationActivityIndicator pendingIndicator;
+    private ComposerGlow composerGlow;
+    private com.example.liquidglass.LiquidGlassView homeGlass,menuGlass;
+    private androidx.core.graphics.Insets homeSafe=androidx.core.graphics.Insets.NONE,homeIme=androidx.core.graphics.Insets.NONE;
+    private final java.util.ArrayList<String[]> conversation=new java.util.ArrayList<>();
+    private String pendingOriginal="";
+    private LocalModelTranslator manualLocal;
+    private AiTranslator manualAi;
     private boolean checkingUpdate;
     private String updateStatus="";
 
@@ -90,45 +124,76 @@ public final class MainActivity extends AppCompatActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        if(Build.VERSION.SDK_INT>=29)getWindow().setNavigationBarContrastEnforced(false);
+        getWindow().setNavigationBarContrastEnforced(false);
         androidx.core.view.WindowInsetsControllerCompat ctl=WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView());
         ctl.setAppearanceLightStatusBars(true);ctl.setAppearanceLightNavigationBars(true);
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        welcomeStep=Math.max(0,Math.min(2,prefs.getInt("welcome_step",0)));
+        if(state!=null)detailReturnPage=Math.max(HOME,Math.min(SETTINGS,state.getInt("detail_return",SETTINGS)));
+        if(prefs.contains("glass_debug_blur")||prefs.contains("glass_debug_refraction")||prefs.contains("glass_debug_tint"))
+            prefs.edit().remove("glass_debug_blur").remove("glass_debug_refraction").remove("glass_debug_tint").apply();
         if (!prefs.getBoolean("migrated_v13", false)) prefs.edit().putBoolean("voice_enabled", false).putBoolean("migrated_v13", true).apply();
         if(!prefs.getBoolean("api_profiles_migrated",false)){saveApiProfile(providerIndex());prefs.edit().putBoolean("api_profiles_migrated",true).apply();}
         if(!ApiKeys.migrate(prefs))Toast.makeText(this,"旧密钥加密未完成，已保留原配置，请重启重试",Toast.LENGTH_LONG).show();
         customBackground=BitmapFactory.decodeFile(backgroundFile().getAbsolutePath());
-        if(state!=null){manualDraft=state.getString("draft","");manualResult=state.getString("result","");manualStatus=state.getString("manualStatus","");}
-        updatePalette();showPage(state==null?HOME:state.getInt("page",HOME));scheduleBlur();
+        // One-time upgrade: previously imported wallpaper with the old zero default.
+        if(!prefs.getBoolean("wallpaper_blur_v1481_migrated",false)){
+            SharedPreferences.Editor edit=prefs.edit().putBoolean("wallpaper_blur_v1481_migrated",true);
+            if(customBackground!=null&&prefs.getInt("background_blur",0)==0)edit.putInt("background_blur",25);
+            edit.apply();
+        }
+        try{history=TranslationHistory.load(historyFile());}catch(IOException e){Toast.makeText(this,"无法读取翻译历史",Toast.LENGTH_SHORT).show();}
+        if(state==null)history.fresh();else if(state.containsKey("active_history"))history.open(state.getString("active_history",""));
+        syncConversation();
+        if(state!=null){manualDraft=state.getString("draft","");manualResult=state.getString("result","");manualStatus=state.getString("manualStatus","");java.util.ArrayList<String> saved=state.getStringArrayList("conversation");if(saved!=null&&history.sessions.isEmpty()){for(int i=0;i+1<saved.size();i+=2)history.append(saved.get(i),saved.get(i+1));syncConversation();saveHistory();}}
+        updatePalette();showPage(!prefs.getBoolean("welcome_completed",false)?WELCOME:(state==null?HOME:state.getInt("page",HOME)));scheduleBlur();
     }
-    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage);state.putString("draft",manualDraft);state.putString("result",manualResult);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage);state.putInt("detail_return",detailReturnPage);state.putString("active_history",history.active);state.putString("draft",manualBusy?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
+    private File historyFile(){return new File(getFilesDir(),"translation_history.bin");}
+    private void syncConversation(){conversation.clear();TranslationHistory.Session current=history.current();if(current!=null)conversation.addAll(current.rows);}
+    private void saveHistory(){try{history.save(historyFile());}catch(IOException e){Toast.makeText(this,"历史保存失败，请检查存储空间",Toast.LENGTH_LONG).show();}}
+    private boolean historyAvailable(){if(!manualBusy)return true;Toast.makeText(this,"请等待当前翻译完成",Toast.LENGTH_SHORT).show();return false;}
+    private void switchSession(String id){if(!historyAvailable())return;history.open(id);syncConversation();manualDraft="";manualStatus="";manualResult="";saveHistory();showHome();}
     private void showPage(int index){
-        if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else showHome();
+        if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else showHome();
     }
     private void ensureShell(int index){
         if(root!=null)return;
-        root=new FrameLayout(this);root.setBackground(backgroundDrawable());
-        shellColumn=column();root.addView(shellColumn,new FrameLayout.LayoutParams(-1,-1));
+        root=new FrameLayout(this);
+        // One full-window wallpaper plane, independent of page and navigation sizes.
+        backdropHost=new FrameLayout(this);backdropHost.setBackground(backgroundDrawable());
+        root.addView(backdropHost,new FrameLayout.LayoutParams(-1,-1));
+        shellColumn=column();backdropHost.addView(shellColumn,new FrameLayout.LayoutParams(-1,-1));
         contentHost=new FrameLayout(this);shellColumn.addView(contentHost,new LinearLayout.LayoutParams(-1,0,1));
-        navigation=new NavigationChrome(this,root,shellColumn,contentHost,Math.min(index,2),i->{
+        pageTransition=new PageTransition(contentHost);
+        navigation=new NavigationChrome(this,root,shellColumn,contentHost,backdropHost,Math.min(index,2),i->{
             if(currentPage==i)return;
             ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
             showPage(i);
         },this::updatePagePadding);
         ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
-            navigation.setInsets(insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout()),
-                insets.getInsets(WindowInsetsCompat.Type.ime()),insets.isVisible(WindowInsetsCompat.Type.ime()));
+            homeSafe=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            homeIme=insets.getInsets(WindowInsetsCompat.Type.ime());
+            navigation.setInsets(homeSafe,homeIme,insets.isVisible(WindowInsetsCompat.Type.ime()));
+            layoutHomeOverlay();
             return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.setWindowInsetsAnimationCallback(root,new androidx.core.view.WindowInsetsAnimationCompat.Callback(androidx.core.view.WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_STOP){
+            @Override public void onPrepare(androidx.core.view.WindowInsetsAnimationCompat animation){if((animation.getTypeMask()&WindowInsetsCompat.Type.ime())!=0)imeAnimating=true;}
+            @Override public void onEnd(androidx.core.view.WindowInsetsAnimationCompat animation){if((animation.getTypeMask()&WindowInsetsCompat.Type.ime())!=0){imeAnimating=false;WindowInsetsCompat latest=ViewCompat.getRootWindowInsets(root);if(latest!=null){homeIme=latest.getInsets(WindowInsetsCompat.Type.ime());layoutHomeOverlay();}}}
+            @Override public WindowInsetsCompat onProgress(WindowInsetsCompat insets,java.util.List<androidx.core.view.WindowInsetsAnimationCompat> animations){
+                homeIme=insets.getInsets(WindowInsetsCompat.Type.ime());layoutHomeOverlay();return insets;
+            }
         });
         setContentView(root);ViewCompat.requestApplyInsets(root);
     }
-    private int interfaceStyle(){return prefs.getInt("interface_style",NavigationChrome.MATERIAL)==NavigationChrome.GLASS?NavigationChrome.GLASS:NavigationChrome.MATERIAL;}
+    private int interfaceStyle(){return prefs.getInt("interface_style",NavigationChrome.GLASS)==NavigationChrome.GLASS?NavigationChrome.GLASS:NavigationChrome.MATERIAL;}
     private void updatePagePadding(){
         if(page==null||scroll==null||navigation==null)return;
         int width=scroll.getWidth();
         int pad=Math.max(dp(16),(width-dp(720))/2);
-        int bottom=dp(16)+navigation.scrollClearance();
+        int bottom=dp(16)+navigation.scrollClearance(); if(currentPage==HOME&&homeOverlay!=null){View composer=homeOverlay.findViewWithTag("composer-wrap");bottom+=composer==null?dp(100):Math.max(dp(88),composer.getHeight());}
         if(page.getPaddingLeft()!=pad||page.getPaddingBottom()!=bottom)page.setPadding(pad,dp(8),pad,bottom);
     }
     private void themeNavigation(){
@@ -140,25 +205,28 @@ public final class MainActivity extends AppCompatActivity {
     }
     private LinearLayout shell(String heading,int index){
         int previous=currentPage,oldScroll=scroll==null?0:scroll.getScrollY();
+        if(root!=null&&index>SETTINGS&&index!=WELCOME&&index!=API_EDIT&&previous<=SETTINGS&&previous!=index)detailReturnPage=previous;
+        java.util.Arrays.fill(packStatus,null);java.util.Arrays.fill(packButton,null);java.util.Arrays.fill(packProgress,null);packSummary=null;welcomeNext=null;
         boolean oldSensitive=isSensitive(previous),newSensitive=isSensitive(index);
         final int transition=++secureGeneration;
         if(newSensitive||oldSensitive)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        currentPage=index;backgroundPreview=null;
-        status=null;homeSummary=null;screenResult=null;voiceResult=null;engineSummary=null;start=null;stop=null;
-        screenMode=null;voiceMode=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;manualResultView=null;manualStatusView=null;manualOriginalView=null;manualSourceButton=null;manualTargetButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
-        ensureShell(index);navigation.setSensitive(newSensitive||oldSensitive||((getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0));themeNavigation();root.setBackground(backgroundDrawable());
-        contentHost.removeAllViews();
-        body=column();body.setBackground(backgroundDrawable());body.setFocusableInTouchMode(true);body.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
-        LinearLayout header=column();header.setPadding(dp(16),dp(8),dp(16),dp(8));
-        header.addView(text(heading,24,ink,true));body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        detachHomeOverlay();currentPage=index;backgroundPreview=null;
+        status=null;homeSummary=null;screenResult=null;voiceResult=null;engineSummary=null;start=null;
+        screenMode=null;voiceMode=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
+        ensureShell(index);
+        navigation.setHomeMode(true);navigation.setSensitive(newSensitive||oldSensitive||((getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0));themeNavigation();backdropHost.setBackground(backgroundDrawable());
+        body=column();body.setFocusableInTouchMode(true);body.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        LinearLayout header=column();header.setPadding(dp(76),dp(8),dp(76),dp(8));
+        TextView title=text(index==HOME?"MuYi":heading,index==HOME?18:22,ink,true);title.setGravity(Gravity.CENTER);title.setMinHeight(dp(48));header.addView(title,new LinearLayout.LayoutParams(-1,-2));body.addView(header,new LinearLayout.LayoutParams(-1,-2));
         scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
         page=column();page.setPadding(dp(16),dp(8),dp(16),dp(16)+navigation.scrollClearance());
         scroll.addView(page,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         final ScrollView nextScroll=scroll;final LinearLayout incoming=body,contentPage=page;
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(scroll==v)updatePagePadding();navigation.refresh();});
         scroll.setOnScrollChangeListener((v,x,y,ox,oy)->navigation.refresh());
-        contentHost.addView(incoming,new FrameLayout.LayoutParams(-1,-1));
-        navigation.setSelected(Math.min(index,2));navigation.refresh();
+        int direction=MotionSpec.direction(Math.min(previous,SETTINGS),pageDepth(previous),Math.min(index,SETTINGS),pageDepth(index));
+        pageTransition.replace(incoming,previous,index,direction,MotionSpec.preserveOutgoing(oldSensitive,newSensitive));
+        navigation.setSelected(Math.min(index,2));navigation.refresh();if(index!=WELCOME)attachNavigationOverlay();
         if(previous==index&&oldScroll>0)nextScroll.post(()->nextScroll.scrollTo(0,oldScroll));
         incoming.post(()->applyControlTheme(incoming));
         if(!newSensitive)incoming.postOnAnimation(()->incoming.postOnAnimation(()->{
@@ -166,6 +234,7 @@ public final class MainActivity extends AppCompatActivity {
         }));
         return page;
     }
+    private static int pageDepth(int page){return page==API_EDIT?2:page>SETTINGS?1:0;}
     private static boolean isSensitive(int page){return page==API_LIST||page==API_EDIT;}
     private AlertDialog.Builder secureDialog(){
         return new AlertDialog.Builder(this){
@@ -234,7 +303,7 @@ public final class MainActivity extends AppCompatActivity {
     private RadioGroup choices(LinearLayout host,String[] labels,int selected,int base,java.util.function.IntConsumer listener){
         RadioGroup group=new ChoiceGrid();
         for(int i=0;i<labels.length;i++){
-            RadioButton r=new RadioButton(this);r.setId(base+i);r.setText(labels[i]);styleChoice(r,true);
+            RadioButton r=new PressFeedback.AnimatedRadioButton(this);r.setId(base+i);r.setText(labels[i]);styleChoice(r,true);
             group.addView(r,new RadioGroup.LayoutParams(-1,-2));
         }
         group.check(base+Math.max(0,Math.min(labels.length-1,selected)));host.addView(group,new LinearLayout.LayoutParams(-1,-2));
@@ -245,40 +314,38 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void divider(LinearLayout host){
         View line=new View(this);line.setBackgroundColor(colorMix(cardColor,muted,.16f));
-        host.addView(line,new LinearLayout.LayoutParams(-1,Math.max(1,dp(.5f))));
+        host.addView(line,new LinearLayout.LayoutParams(-1,1));
     }
     private void detail(LinearLayout host,String title,String summary,String full){
         menuRow(host,title,summary,()->new AlertDialog.Builder(this).setTitle(title).setMessage(full).setPositiveButton("关闭",null).show());
     }
-    private LinearLayout languageRow(boolean manual){
+    private LinearLayout languageRow(){
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        int source=manual?manualSource():SourceLanguage.selected(prefs).ordinal(),target=manual?manualTarget():TargetLanguage.selected(prefs).ordinal();
+        int source=SourceLanguage.selected(prefs).ordinal(),target=TargetLanguage.selected(prefs).ordinal();
         Button a=button(SOURCE_LABELS[source]+" ▾",false),b=button(TARGET_LABELS[target]+" ▾",false);
         row.addView(a,new LinearLayout.LayoutParams(0,-2,1));
         TextView arrow=text("⇄",20,muted,false);arrow.setGravity(Gravity.CENTER);arrow.setContentDescription("翻译方向");row.addView(arrow,new LinearLayout.LayoutParams(dp(32),-2));
         row.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-        if(manual){manualSourceButton=a;manualTargetButton=b;}else{sourceButton=a;targetButton=b;}
-        a.setEnabled(manual?!manualBusy:!locked());b.setEnabled(a.isEnabled());
-        a.setOnClickListener(v->languageSheet(manual,true));b.setOnClickListener(v->languageSheet(manual,false));
+        sourceButton=a;targetButton=b;
+        a.setEnabled(!locked());b.setEnabled(a.isEnabled());
+        a.setOnClickListener(v->languageSheet(true));b.setOnClickListener(v->languageSheet(false));
         return row;
     }
-    private void languageSheet(boolean manual,boolean source){
-        if(manual?manualBusy:locked())return;
+    private void languageSheet(boolean source){
+        if(locked())return;
         BottomSheetDialog dialog=new BottomSheetDialog(this);
         LinearLayout list=column();list.setPadding(dp(16),dp(16),dp(16),dp(24));list.setBackgroundColor(cardColor);
         list.addView(text(source?"原文语言":"译文语言",20,ink,true));gap(list,8);
         String[] labels=source?SOURCE_LABELS:TARGET_LABELS;
-        int current=source?(manual?manualSource():SourceLanguage.selected(prefs).ordinal()):(manual?manualTarget():TargetLanguage.selected(prefs).ordinal());
+        int current=source?SourceLanguage.selected(prefs).ordinal():TargetLanguage.selected(prefs).ordinal();
         for(int i=0;i<labels.length;i++){
             final int chosen=i;Button item=button(labels[i]+(i==current?"  ✓":""),false);
             item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             if(i==current){item.setTextColor(green);item.setSelected(true);}
             item.setOnClickListener(v->{
-                dialog.dismiss();if(manual?manualBusy:locked())return;
+                dialog.dismiss();if(locked())return;
                 if(chosen==current)return;
-                if(manual){prefs.edit().putInt(source?"manual_source":"manual_target",chosen).apply();
-                    (source?manualSourceButton:manualTargetButton).setText(labels[chosen]+" ▾");clearManualResult();
-                }else{
+                {
                     prefs.edit().putInt(source?SourceLanguage.PREF:TargetLanguage.PREF,chosen).apply();
                     setStatus((source?"原文语言：":"译文语言：")+labels[chosen]);showPage(currentPage);
                 }
@@ -287,104 +354,563 @@ public final class MainActivity extends AppCompatActivity {
         ScrollView container=new ScrollView(this);container.setFillViewport(true);container.addView(list);dialog.setContentView(container);dialog.show();
     }
     private void addCaptureLanguageCard(LinearLayout content){
-        LinearLayout lang=card();content.addView(lang);lang.addView(text("翻译语言",16,ink,true));gap(lang,8);lang.addView(languageRow(false));
+        LinearLayout lang=card();content.addView(lang);lang.addView(text("翻译语言",16,ink,true));gap(lang,8);lang.addView(languageRow());
     }
-    private int manualSource(){return Math.max(0,Math.min(SourceLanguage.values().length-1,prefs.getInt("manual_source",SourceLanguage.selected(prefs).ordinal())));}
-    private int manualTarget(){return Math.max(0,Math.min(1,prefs.getInt("manual_target",TargetLanguage.selected(prefs).ordinal())));}
+    private int manualSource(){return ManualLanguagePair.source(prefs.getInt("manual_source",SourceLanguage.selected(prefs).ordinal()));}
+    private int manualTarget(){return ManualLanguagePair.target(prefs.getInt("home_target_v1491",0));}
+    private void detachHomeOverlay(){
+        removeOptionsImmediately();removeDrawerImmediately();
+        if(homeGlass!=null){homeGlass.setEnableDynamicBackground(false);homeGlass.setBackdropSource(null);}
+        if(menuGlass!=null){menuGlass.setEnableDynamicBackground(false);menuGlass.setBackdropSource(null);}
+        if(newChatGlass!=null){newChatGlass.setEnableDynamicBackground(false);newChatGlass.setBackdropSource(null);newChatGlass=null;}
+        if(homeOverlay!=null&&root!=null)root.removeView(homeOverlay);
+        homeOverlay=null;homeGlass=null;menuGlass=null;composerGlow=null;chatStream=null;greeting=null;composerStatus=null;composerLanguage=null;composerActions=null;composerInputRow=null;pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
+    }
+    private void layoutHomeOverlay(){
+        if(homeOverlay!=null)homeOverlay.setPadding(homeSafe.left,homeSafe.top,homeSafe.right,Math.max(homeSafe.bottom,homeIme.bottom));
+    }
+    private FrameLayout glassSurface(int radius){
+        if(interfaceStyle()!=NavigationChrome.GLASS||isSensitive(currentPage)){FrameLayout plain=new FrameLayout(this);plain.setBackground(outline(cardColor,radius,0));return plain;}
+        com.example.liquidglass.LiquidGlassView glass=new com.example.liquidglass.LiquidGlassView(this);
+        boolean reduced=prefs.getBoolean("glass_reduce_transparency",false)||com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this);
+        glass.setMaterial(com.example.liquidglass.GlassMaterial.CLEAR);
+        glass.setEnableAdaptiveTint(false);glass.setOverLight(!dark&&reduced);
+        glass.setGlassTint(dark?0x55232A35:0x4DFFFFFF);glass.setEnableEdgeHighlight(true);glass.setEnableShadow(false);
+        glass.setCornerRadius(dp(radius));glass.setEnablePressEffect(false);
+        glass.setAccessibilityMode(reduced?com.example.liquidglass.GlassAccessibilityMode.FORCE_OPAQUE:com.example.liquidglass.GlassAccessibilityMode.AUTO);
+        glass.setBackdropSource(backdropHost);glass.setEnableDynamicBackground(!reduced);
+        return glass;
+    }
+    private ImageButton iconButton(int res,String description,int foreground){
+        ImageButton icon=new androidx.appcompat.widget.AppCompatImageButton(this);
+        icon.setImageResource(res);icon.setContentDescription(description);icon.setColorFilter(foreground);
+        icon.setBackground(outline(Color.TRANSPARENT,24,0));
+        icon.setPadding(dp(10),dp(10),dp(10),dp(10));icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        return icon;
+    }
+    private void attachNavigationOverlay(){
+        homeOverlay=new FrameLayout(this);homeOverlay.setClipChildren(false);homeOverlay.setClipToPadding(false);
+        root.addView(homeOverlay,new FrameLayout.LayoutParams(-1,-1));layoutHomeOverlay();
+        FrameLayout menu=glassSurface(24);
+        if(menu instanceof com.example.liquidglass.LiquidGlassView)menuGlass=(com.example.liquidglass.LiquidGlassView)menu;
+        boolean home=currentPage==HOME,detail=currentPage>SETTINGS;
+        ImageButton icon=iconButton(home?R.drawable.ic_muyi_menu:detail?R.drawable.ic_muyi_back:R.drawable.ic_nav_home,home?"打开导航菜单":detail?"返回上一界面":"返回首页",ink);
+        menu.addView(icon,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout.LayoutParams ml=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.START);ml.leftMargin=dp(16);ml.topMargin=dp(8);homeOverlay.addView(menu,ml);
+        icon.setOnClickListener(v->{if(currentPage==HOME)openDrawer();else{WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());if(currentPage>SETTINGS)navigateBack();else showHome();}});
+        if(home){
+            FrameLayout add=glassSurface(24);if(add instanceof com.example.liquidglass.LiquidGlassView)newChatGlass=(com.example.liquidglass.LiquidGlassView)add;
+            ImageButton plus=iconButton(R.drawable.ic_muyi_plus,"新建翻译",ink);add.addView(plus,new FrameLayout.LayoutParams(-1,-1));
+            FrameLayout.LayoutParams right=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.END);right.rightMargin=dp(16);right.topMargin=dp(8);homeOverlay.addView(add,right);
+            plus.setOnClickListener(v->{if(historyAvailable()){WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());switchSession("");}});
+        }
+    }
+    private void openDrawer(){
+        if(drawerLayer!=null||optionLayer!=null||optionWaiting)return;
+        if(manualInput!=null)manualInput.clearFocus();
+        ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
+        drawerLayer=new FrameLayout(this);drawerLayer.setClipChildren(false);drawerLayer.setClickable(true);
+        drawerLayer.setPadding(homeSafe.left,homeSafe.top,homeSafe.right,homeSafe.bottom);
+        root.addView(drawerLayer,new FrameLayout.LayoutParams(-1,-1));
+        View scrim=new View(this);scrim.setBackgroundColor(dark?0x99000000:0x550D182D);scrim.setAlpha(0);scrim.setContentDescription("关闭导航菜单");scrim.setOnClickListener(v->closeDrawer(null));drawerLayer.addView(scrim,new FrameLayout.LayoutParams(-1,-1));
+        drawerSurface=glassSurface(28);drawerSurface.setClickable(true);
+        if(drawerSurface instanceof com.example.liquidglass.LiquidGlassView){
+            drawerGlass=(com.example.liquidglass.LiquidGlassView)drawerSurface;
+            // Non-refracting frosted sidebar. Keep the optical library only as a blur sampler.
+            drawerGlass.setMaterial(com.example.liquidglass.GlassMaterial.REGULAR);
+            drawerGlass.setRefractionHeight(0f);drawerGlass.setAdaptiveLensScale(false);
+            drawerGlass.setEnableChromaticDispersion(false);drawerGlass.setEnableEdgeHighlight(false);
+            drawerGlass.setEnableSensorHighlight(false);drawerGlass.setEnableBackdropBlur(true);
+            drawerGlass.setBlurAmount(18f);drawerGlass.setGlassTint(dark?0xC01C222D:0xC8FFFFFF);
+            drawerGlass.setCornerRadius(dp(28));
+        }
+        int width=Math.min(dp(344),Math.round(Math.max(dp(200),root.getWidth()-homeSafe.left-homeSafe.right)*.82f));
+        FrameLayout.LayoutParams dl=new FrameLayout.LayoutParams(width,-1,Gravity.START|Gravity.TOP);dl.setMargins(dp(8),dp(8),0,dp(8));drawerLayer.addView(drawerSurface,dl);
+        LinearLayout drawer=column();drawer.setPadding(dp(18),dp(18),dp(18),dp(12));drawerSurface.addView(drawer,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);drawer.addView(top);
+        ImageView symbol=new ImageView(this);symbol.setImageResource(R.drawable.ic_muyi_mark);symbol.setColorFilter(green);top.addView(symbol,new LinearLayout.LayoutParams(dp(38),dp(38)));
+        TextView brand=text("MuYi",27,ink,true);brand.setPadding(dp(10),0,0,0);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton close=iconButton(R.drawable.ic_muyi_menu,"关闭导航菜单",ink);top.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));close.setOnClickListener(v->closeDrawer(null));
+        gap(drawer,16);
+
+        TextView label=text("翻译历史",13,muted,true);label.setPadding(dp(8),0,0,dp(8));drawer.addView(label);
+        ScrollView recent=new ScrollView(this);recent.setVerticalScrollBarEnabled(false);
+        LinearLayout list=column();recent.addView(list,new ScrollView.LayoutParams(-1,-2));drawer.addView(recent,new LinearLayout.LayoutParams(-1,0,1));
+        if(history.sessions.isEmpty()){TextView empty=text("暂无翻译历史",14,muted,false);empty.setPadding(dp(8),dp(12),dp(8),dp(12));list.addView(empty);}
+        for(TranslationHistory.Session session:history.sessions){
+            Button item=composerTextButton();item.setText(session.title);item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);item.setTextSize(15);item.setPadding(dp(12),0,dp(8),0);
+            if(session.id.equals(history.active)){item.setTextColor(green);item.setBackground(outline(colorMix(cardColor,green,.13f),14,0));}
+            list.addView(item,new LinearLayout.LayoutParams(-1,dp(48)));gap(list,4);
+            item.setOnClickListener(v->{if(historyAvailable())closeDrawer(()->switchSession(session.id));});
+            item.setOnLongClickListener(v->{if(historyAvailable())confirmDeleteHistory(session);return true;});
+        }
+        divider(drawer);gap(drawer,8);
+        LinearLayout footer=new LinearLayout(this);drawer.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+        drawerFooter(footer,R.drawable.ic_nav_settings,"设置",SETTINGS);
+        drawerFooter(footer,R.drawable.ic_nav_translate,"屏幕翻译",TRANSLATE);
+        backdropHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);if(homeOverlay!=null)homeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()){
+            drawerSurface.setTranslationX(-width-dp(8));drawerSurface.animate().translationX(0).setDuration(280).setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f)).start();
+            scrim.animate().alpha(1).setDuration(200).start();
+        }else scrim.setAlpha(1);
+    }
+    private void confirmDeleteHistory(TranslationHistory.Session session){
+        LinearLayout panel=column();panel.setPadding(dp(22),dp(20),dp(22),dp(16));panel.setBackground(outline(cardColor,28,0));
+        panel.addView(text("删除翻译历史？",20,ink,true));gap(panel,8);TextView detail=text(session.title,15,muted,false);detail.setMaxLines(3);panel.addView(detail);gap(panel,20);
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        Button cancel=button("取消",false),delete=button("删除",false);delete.setTextColor(dark?0xffff8585:0xffb3261e);
+        actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams dl=new LinearLayout.LayoutParams(0,dp(48),1);dl.leftMargin=dp(8);actions.addView(delete,dl);
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(panel).create();dialog.show();
+        if(dialog.getWindow()!=null){dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);dialog.getWindow().setLayout(Math.min(root.getWidth()-dp(40),dp(380)),-2);}
+        cancel.setOnClickListener(v->dialog.dismiss());
+        delete.setOnClickListener(v->{
+            dialog.dismiss();if(!historyAvailable())return;
+            boolean active=session.id.equals(history.active);history.delete(session.id);saveHistory();
+            Runnable after=()->{if(active){syncConversation();manualDraft="";manualStatus="";showHome();}};if(drawerLayer==null)after.run();else closeDrawer(after);
+        });
+    }
+    private void drawerFooter(LinearLayout host,int resource,String title,int target){
+        LinearLayout row=column();row.setGravity(Gravity.CENTER);row.setPadding(dp(4),dp(8),dp(4),dp(8));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24777777),outline(Color.TRANSPARENT,18,0),null));
+        ImageView icon=new ImageView(this);icon.setImageResource(resource);icon.setColorFilter(ink);row.addView(icon,new LinearLayout.LayoutParams(dp(26),dp(26)));
+        TextView label=text(title,13,ink,false);label.setGravity(Gravity.CENTER);row.addView(label);
+        row.setContentDescription(title);row.setFocusable(true);row.setOnClickListener(v->closeDrawer(()->showPage(target)));
+        host.addView(row,new LinearLayout.LayoutParams(0,dp(68),1));
+    }
+    private void closeDrawer(Runnable next){
+        if(drawerLayer==null||drawerClosing)return;drawerClosing=true;
+        FrameLayout panel=drawerSurface;FrameLayout layer=drawerLayer;
+        Runnable done=()->{if(drawerLayer!=layer)return;removeDrawerImmediately();if(next!=null)next.run();};
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()&&panel!=null){
+            panel.animate().cancel();panel.animate().translationX(-panel.getWidth()-dp(16)).setDuration(220).withEndAction(done).start();
+            layer.getChildAt(0).animate().alpha(0).setDuration(180).start();
+        }else done.run();
+    }
+    private void removeDrawerImmediately(){
+        FrameLayout layer=drawerLayer;drawerLayer=null;drawerClosing=false;
+        if(drawerSurface!=null)drawerSurface.animate().cancel();
+        if(drawerGlass!=null){drawerGlass.setEnableDynamicBackground(false);drawerGlass.setBackdropSource(null);drawerGlass=null;}
+        if(layer!=null&&root!=null)root.removeView(layer);drawerSurface=null;
+        if(backdropHost!=null)backdropHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        if(homeOverlay!=null)homeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+    private Button composerTextButton(){
+        Button b=new PressFeedback.AnimatedButton(this);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(ink);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(0);b.setMinimumHeight(0);
+        b.setPadding(dp(6),0,dp(6),0);b.setSingleLine();b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setStateListAnimator(null);b.setBackgroundTintList(null);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24777777),outline(Color.TRANSPARENT,20,0),null));
+        return b;
+    }
+    private String nickname(){return GreetingDisplay.nickname(prefs.getString("nickname",""));}
+    private String personalGreeting(){return GreetingDisplay.format(Greeting.now(),nickname());}
+    private EditText nicknameInput(){
+        EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(ink);input.setHintTextColor(muted);input.setTextSize(18);
+        input.setHint("输入昵称");input.setText(nickname());input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);input.setPadding(dp(16),dp(12),dp(16),dp(12));input.setBackground(outline(soft,16,0));return input;
+    }
+    private void showWelcome(){
+        LinearLayout content=shell("欢迎 · "+(welcomeStep+1)+"/3",WELCOME);
+        if(welcomeStep==0){
+            LinearLayout center=column();center.setGravity(Gravity.CENTER_HORIZONTAL|Gravity.CENTER_VERTICAL);center.setPadding(dp(8),dp(24),dp(8),dp(24));content.addView(center,new LinearLayout.LayoutParams(-1,0,1));
+            ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_muyi_mark);logo.setColorFilter(green);center.addView(logo,new LinearLayout.LayoutParams(dp(68),dp(68)));gap(center,24);
+            TextView title=text("欢迎使用幕译",28,ink,true);title.setGravity(Gravity.CENTER);center.addView(title);gap(center,8);
+            TextView desc=text("给自己取一个昵称，让首页问候更自然。",15,muted,false);desc.setGravity(Gravity.CENTER);center.addView(desc);gap(center,24);
+            EditText input=nicknameInput();center.addView(input,new LinearLayout.LayoutParams(-1,dp(56)));gap(center,12);
+            Button go=button("下一步",true);center.addView(go,new LinearLayout.LayoutParams(-1,dp(52)));
+            go.setOnClickListener(v->{String name=GreetingDisplay.nickname(input.getText().toString());if(name.isEmpty()){input.setError("请输入昵称");return;}prefs.edit().putString("nickname",name).apply();WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());setWelcomeStep(1);});
+            body.requestFocus();return;
+        }
+        if(welcomeStep==1){
+            content.addView(text("选择离线翻译模型",25,ink,true));gap(content,8);
+            content.addView(text("下载你需要的语言。未安装的 Google 语言包将在首页禁用；其余模型可稍后在设置中管理。",14,muted,false));gap(content,16);
+            addOfflineModelCard(content);gap(content,16);
+            welcomeNext=button("下一步",true);content.addView(welcomeNext,new LinearLayout.LayoutParams(-1,dp(52)));welcomeNext.setOnClickListener(v->{if(modelDownload<0)setWelcomeStep(2);});
+            Button back=composerTextButton();back.setText("上一步");content.addView(back,new LinearLayout.LayoutParams(-1,dp(48)));back.setOnClickListener(v->setWelcomeStep(0));updateOfflineRows();return;
+        }
+        content.addView(text("选择背景",25,ink,true));gap(content,8);content.addView(text("可使用默认背景，也可选择手机里的图片。之后在「设置 → 个性化」随时更换，调整模糊和透明度。图片仅保存在本机。",14,muted,false));gap(content,16);
+        FrameLayout preview=new FrameLayout(this);backgroundPreview=preview;preview.setBackground(backgroundDrawable());preview.setClipToOutline(true);preview.setOutlineProvider(new android.view.ViewOutlineProvider(){public void getOutline(View v,android.graphics.Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(24));}});content.addView(preview,new LinearLayout.LayoutParams(-1,dp(210)));gap(content,12);
+        Button choose=button(importingBackground?"正在导入图片…":"选择自定义图片",false);choose.setEnabled(!importingBackground);content.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_BACKGROUND);});
+        gap(content,8);Button defaults=button(customBackground==null?"默认背景 · 已选中":"使用默认背景",false);content.addView(defaults,new LinearLayout.LayoutParams(-1,dp(48)));defaults.setEnabled(!importingBackground);defaults.setOnClickListener(v->{if(importingBackground)return;if(backgroundFile().exists()&&!backgroundFile().delete()){Toast.makeText(this,"未能移除图片",Toast.LENGTH_SHORT).show();return;}customBackground=null;blurredBackground=null;prefs.edit().putInt("background_blur",0).putBoolean("wallpaper_monet",false).apply();updatePalette();scheduleBlur();showWelcome();});
+        gap(content,16);Button go=button("开始使用",true);content.addView(go,new LinearLayout.LayoutParams(-1,dp(52)));go.setEnabled(!importingBackground);go.setOnClickListener(v->{if(!importingBackground)finishWelcome();});
+        Button back=composerTextButton();back.setText("上一步");content.addView(back,new LinearLayout.LayoutParams(-1,dp(48)));back.setOnClickListener(v->{if(!importingBackground)setWelcomeStep(1);});
+    }
+    private void setWelcomeStep(int step){welcomeStep=Math.max(0,Math.min(2,step));prefs.edit().putInt("welcome_step",welcomeStep).apply();showWelcome();ScrollView target=scroll;target.post(()->target.scrollTo(0,0));}
+    private void finishWelcome(){
+        prefs.edit().putBoolean("welcome_completed",true).remove("welcome_step").apply();
+        WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());history.fresh();syncConversation();
+        // Prefer an installed language if the previous default isn't available.
+        if(manualEngine()==0&&!ManualLanguagePair.chinese(manualSource())&&!OfflineModelCatalog.ready(installedPacks,manualSource()))for(int i=0;i<3;i++)if(OfflineModelCatalog.ready(installedPacks,i)){prefs.edit().putInt("manual_source",i).apply();break;}
+        showHome();
+    }
+    private void editNickname(){
+        EditText input=nicknameInput();LinearLayout form=column();form.setPadding(dp(20),dp(20),dp(20),dp(16));form.setBackground(outline(cardColor,28,0));form.addView(text("修改昵称",20,ink,true));gap(form,12);form.addView(input,new LinearLayout.LayoutParams(-1,dp(56)));gap(form,16);
+        LinearLayout actions=new LinearLayout(this);form.addView(actions);Button cancel=button("取消",false),save=button("保存",true);actions.addView(cancel,new LinearLayout.LayoutParams(0,dp(48),1));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.leftMargin=dp(8);actions.addView(save,lp);
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(form).create();dialog.show();if(dialog.getWindow()!=null){dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);dialog.getWindow().setLayout(Math.min(root.getWidth()-dp(40),dp(380)),-2);}
+        cancel.setOnClickListener(v->dialog.dismiss());save.setOnClickListener(v->{String name=GreetingDisplay.nickname(input.getText().toString());if(name.isEmpty()){input.setError("请输入昵称");return;}prefs.edit().putString("nickname",name).apply();dialog.dismiss();showSettingsDetail(SET_APPEARANCE);});
+    }
+    private void addOfflineModelCard(LinearLayout content){
+        LinearLayout group=card();content.addView(group);group.addView(text("Google 离线语言包",18,ink,true));gap(group,8);
+        packSummary=text("",13,muted,false);group.addView(packSummary);gap(group,8);
+        for(int i=0;i<3;i++){
+            if(i>0){gap(group,8);divider(group);gap(group,8);}
+            final int index=i;LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);group.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout labels=column();row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(text(SOURCE_LABELS[i]+" → 中文",16,ink,true));
+            packStatus[i]=text("",13,muted,false);labels.addView(packStatus[i]);
+            packButton[i]=button("下载",false);row.addView(packButton[i],new LinearLayout.LayoutParams(dp(86),dp(44)));packButton[i].setOnClickListener(v->startPackDownload(index));
+            ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(OfflineModelCatalog.PACKS[i].length);progress.setProgressTintList(ColorStateList.valueOf(green));progress.setIndeterminateTintList(ColorStateList.valueOf(green));group.addView(progress,new LinearLayout.LayoutParams(-1,dp(5)));packProgress[i]=progress;
+        }
+        gap(group,8);Button check=composerTextButton();check.setText("刷新下载状态");group.addView(check,new LinearLayout.LayoutParams(-1,dp(42)));check.setOnClickListener(v->refreshOfflineModels());updateOfflineRows();refreshOfflineModels();
+    }
+    private void updateOfflineRows(){
+        int ready=0;for(int i=0;i<3;i++){
+            boolean available=modelInventoryKnown&&OfflineModelCatalog.ready(installedPacks,i);if(available)ready++;
+            int completed=OfflineModelCatalog.completed(installedPacks,i),total=OfflineModelCatalog.PACKS[i].length;
+            if(packStatus[i]!=null)packStatus[i].setText(available?"可使用 · "+total+"/"+total+" 个语言包":modelDownload==i?"下载中 · 已完成 "+completed+"/"+total+" 个语言包":!modelInventoryKnown?(modelQueryInFlight?"检查中…":"状态未确认 · 请刷新"):"不可用 · "+completed+"/"+total+" 个语言包");
+            if(packButton[i]!=null){packButton[i].setText(available?"已安装":modelDownload==i?"下载中":"下载");packButton[i].setEnabled(modelInventoryKnown&&!available&&modelDownload<0&&!locked());}
+            if(packProgress[i]!=null){packProgress[i].setIndeterminate(modelDownload==i);if(modelDownload!=i)packProgress[i].setProgress(completed);}
+        }
+        if(packSummary!=null)packSummary.setText(modelInventoryKnown?"已就绪 "+ready+"/3 种翻译语言 · 下载中显示实际已完成语言包数":modelQueryInFlight?"正在检查本机模型，未确认前不会启用离线翻译":"无法确认本机模型，请刷新");
+        if(welcomeNext!=null)welcomeNext.setEnabled(modelDownload<0);
+        if(currentPage==HOME)updateManualUi();
+    }
+    private void refreshOfflineModels(){
+        if(modelDownload>=0||modelQueryInFlight||isDestroyed())return;modelQueryInFlight=true;int gen=++modelQueryGeneration;updateOfflineRows();
+        com.google.mlkit.common.model.RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class)
+            .addOnSuccessListener(models->{if(isDestroyed()||gen!=modelQueryGeneration)return;modelQueryInFlight=false;installedPacks.clear();for(TranslateRemoteModel model:models)installedPacks.add(model.getLanguage());modelInventoryKnown=true;updateOfflineRows();})
+            .addOnFailureListener(e->{if(isDestroyed()||gen!=modelQueryGeneration)return;modelQueryInFlight=false;modelInventoryKnown=false;installedPacks.clear();updateOfflineRows();});
+    }
+    private void startPackDownload(int index){
+        if(modelDownload>=0||!modelInventoryKnown||locked()||OfflineModelCatalog.ready(installedPacks,index))return;
+        modelDownload=index;++modelQueryGeneration;modelQueryInFlight=false;updateOfflineRows();downloadNextPack(index);
+    }
+    private void downloadNextPack(int index){
+        if(isDestroyed()||modelDownload!=index)return;
+        String missing=null;for(String code:OfflineModelCatalog.PACKS[index])if(!installedPacks.contains(code)){missing=code;break;}
+        if(missing==null){modelDownload=-1;updateOfflineRows();refreshOfflineModels();return;}
+        final String pack=missing;
+        com.google.mlkit.common.model.RemoteModelManager.getInstance().download(new TranslateRemoteModel.Builder(pack).build(),new DownloadConditions.Builder().build())
+            .addOnSuccessListener(v->{if(isDestroyed()||modelDownload!=index)return;installedPacks.add(pack);updateOfflineRows();downloadNextPack(index);})
+            .addOnFailureListener(e->{if(isDestroyed()||modelDownload!=index)return;modelDownload=-1;updateOfflineRows();Toast.makeText(this,"语言包下载失败，请检查网络后重试",Toast.LENGTH_LONG).show();refreshOfflineModels();});
+    }
+    private boolean manualReady(int engine){
+        if(ManualLanguagePair.chinese(manualSource()))return true;
+        if(engine==0)return modelInventoryKnown&&!modelQueryInFlight&&OfflineModelCatalog.ready(installedPacks,manualSource());
+        if(engine==1)return LocalModelTranslator.ready(this);
+        return configuredManualApi();
+    }
+    private String manualUnavailable(){
+        if(manualReady(manualEngine()))return "";
+        if(manualEngine()==0)return modelQueryInFlight?"正在检查离线模型":"当前语言包不可用，请在设置 → 本地模型下载";
+        return manualEngine()==1?"尚未导入本地模型":"尚未配置第三方 API";
+    }
     private void showHome(){
         LinearLayout content=shell("幕译",HOME);
-        if(!prefs.contains("manual_source")||!prefs.contains("manual_target"))prefs.edit().putInt("manual_source",manualSource()).putInt("manual_target",manualTarget()).apply();
-        LinearLayout panel=card();content.addView(panel);panel.addView(languageRow(true));gap(panel,8);
+        if(!prefs.contains("manual_source"))prefs.edit().putInt("manual_source",manualSource()).apply();
+        chatStream=column();content.addView(chatStream,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout welcome=column();welcome.setGravity(Gravity.CENTER);
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ic_muyi_mark);logo.setColorFilter(green);welcome.addView(logo,new LinearLayout.LayoutParams(dp(56),dp(56)));
+        greeting=text(personalGreeting(),26,ink,true);greeting.setGravity(Gravity.CENTER);greeting.setPadding(dp(8),dp(16),dp(8),dp(8));welcome.addView(greeting,new LinearLayout.LayoutParams(-1,-2));
+        TextView hint=text("粘贴一段原文，选择语言和模型后发送。",14,muted,false);hint.setGravity(Gravity.CENTER);hint.setPadding(dp(12),0,dp(12),0);welcome.addView(hint);
+        content.addView(welcome,new LinearLayout.LayoutParams(-1,0,1));welcome.setTag("welcome");
+        composerGlow=new ComposerGlow(this);
+        FrameLayout surface=glassSurface(29);if(surface instanceof com.example.liquidglass.LiquidGlassView)homeGlass=(com.example.liquidglass.LiquidGlassView)surface;
+        LinearLayout panel=column();panel.setPadding(dp(10),dp(6),dp(10),dp(6));
+        composerInputRow=new LinearLayout(this);composerInputRow.setGravity(Gravity.CENTER_VERTICAL);panel.addView(composerInputRow,new LinearLayout.LayoutParams(-1,-2));
         manualInput=new EditText(this);manualInput.setTextSize(16);manualInput.setTextColor(ink);manualInput.setHintTextColor(muted);
-        manualInput.setHint("输入或粘贴原文");manualInput.setGravity(Gravity.TOP|Gravity.START);
+        manualInput.setHint("输入或粘贴原文");manualInput.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         manualInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        manualInput.setMinLines(2);manualInput.setMaxLines(4);manualInput.setPadding(dp(8),dp(8),dp(8),dp(8));
+        manualInput.setMinLines(1);manualInput.setMaxLines(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?2:5);manualInput.setPadding(dp(10),dp(10),dp(8),dp(10));
         manualInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3000)});
         manualInput.setSaveEnabled(false);manualInput.setBackgroundColor(Color.TRANSPARENT);manualInput.setText(manualDraft);
-        panel.addView(manualInput,new LinearLayout.LayoutParams(-1,-2));
+        composerInputRow.addView(manualInput,new LinearLayout.LayoutParams(0,-2,1));
+        composerActions=new LinearLayout(this);composerActions.setGravity(Gravity.CENTER_VERTICAL);panel.addView(composerActions,new LinearLayout.LayoutParams(-1,-2));
+        composerLanguage=composerTextButton();composerLanguage.setPadding(dp(12),0,dp(12),0);composerLanguage.setBackgroundColor(Color.TRANSPARENT);composerLanguage.setOnClickListener(v->requestOptions());
+        composerActions.addView(composerLanguage,new LinearLayout.LayoutParams(-2,dp(38)));
+        manualButton=iconButton(R.drawable.ic_muyi_send,"发送翻译",primaryInk);
+        manualButton.setOnClickListener(v->translateManual());
+        composerActions.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        composerActions.addView(manualButton,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        composerStatus=text("",12,muted,false);composerStatus.setVisibility(View.GONE);composerStatus.setPadding(dp(8),0,dp(8),dp(4));panel.addView(composerStatus);
+        ComposerContainer wrap=new ComposerContainer(this,composerGlow,surface,panel,dp(16),dp(18));wrap.setTag("composer-wrap");
+        FrameLayout.LayoutParams wl=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);homeOverlay.addView(wrap,wl);
         manualInput.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
-            public void onTextChanged(CharSequence s,int st,int before,int count){manualDraft=s.toString();if(!manualBusy)clearManualResult();}
+            public void onTextChanged(CharSequence s,int st,int before,int count){manualDraft=s.toString();if(!manualBusy){manualStatus="";updateManualUi();}}
             public void afterTextChanged(Editable e){}
         });
-        gap(panel,8);manualButton=button("翻译",true);panel.addView(manualButton,new LinearLayout.LayoutParams(-1,-2));
-        manualButton.setOnClickListener(v->translateManual());gap(panel,12);divider(panel);gap(panel,12);
-        manualOriginalView=text("译文",13,muted,false);manualOriginalView.setTextIsSelectable(true);panel.addView(manualOriginalView);
-        gap(panel,8);manualResultView=text("等待翻译",22,ink,false);manualResultView.setTextIsSelectable(true);manualResultView.setMinHeight(dp(32));panel.addView(manualResultView);
-        gap(panel,8);manualStatusView=text("",12,muted,false);panel.addView(manualStatusView);
-        updateManualUi();gap(content,12);
-        LinearLayout live=column();live.setBackground(outline(0xff242b38,16,0));live.setPadding(dp(16),dp(12),dp(16),dp(12));content.addView(live);
-        LinearLayout title=new LinearLayout(this);title.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout subtitle=column();title.addView(subtitle,new LinearLayout.LayoutParams(0,-2,1));
-        subtitle.addView(text("Screen translation",12,0xffb9c2d0,false));subtitle.addView(text("屏幕翻译",20,Color.WHITE,true));
-        title.addView(text("›",24,Color.WHITE,false));live.addView(title);gap(live,8);
-        status=text("",12,0xffc4ccd7,false);homeSummary=text("",12,0xffc4ccd7,false);homeSummary.setMaxLines(1);homeSummary.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        screenResult=text("",16,Color.WHITE,false);screenResult.setMaxLines(2);
-        live.addView(status);live.addView(homeSummary);live.addView(screenResult);
-        live.setFocusable(true);live.setOnClickListener(v->showTranslate());refreshState();
+        manualInput.setOnFocusChangeListener((v,focused)->{if(composerGlow!=null)composerGlow.state(focused,manualBusy);});
+        wrap.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot){updatePagePadding();if(manualBusy||!conversation.isEmpty())scrollToChatEnd();}});
+        updateManualUi();renderConversation();updatePagePadding();refreshOfflineModels();
+        body.requestFocus();
     }
-    private String manualEngineLabel(){return SourceLanguage.values()[manualSource()].isChineseScript()?"本机繁简转换 · 无需下载模型":"Google ML Kit · 端侧翻译";}
-    private void clearManualResult(){manualResult="";manualStatus=manualEngineLabel();updateManualUi();}
+    private int manualEngine(){return Math.max(0,Math.min(2,prefs.getInt("manual_engine",0)));}
+    private final String[] manualEngines={"Google 离线","已下载模型","第三方 API"};
+    private boolean keyboardVisible(){
+        WindowInsetsCompat insets=ViewCompat.getRootWindowInsets(root);
+        return homeIme.bottom>homeSafe.bottom+dp(8)||(insets!=null&&insets.isVisible(WindowInsetsCompat.Type.ime()));
+    }
+    private void requestOptions(){
+        if(manualBusy||optionWaiting||optionLayer!=null||currentPage!=HOME)return;
+        optionRestoreIme=keyboardVisible()&&manualInput!=null&&manualInput.hasFocus();
+        optionWaiting=true;final int generation=++optionGeneration;
+        if(manualInput!=null)manualInput.clearFocus();body.requestFocus();
+        WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());
+        awaitOptions(generation,android.os.SystemClock.uptimeMillis()+1200);
+    }
+    private void awaitOptions(int generation,long deadline){
+        if(generation!=optionGeneration||currentPage!=HOME||isDestroyed()||!optionWaiting)return;
+        if(keyboardVisible()||imeAnimating){
+            if(android.os.SystemClock.uptimeMillis()<deadline){ui.postDelayed(()->awaitOptions(generation,deadline),40);return;}
+            if(keyboardVisible()){removeOptionsImmediately();Toast.makeText(this,"请先收起输入法再选择",Toast.LENGTH_SHORT).show();return;}
+        }
+        // Wait for the final post-IME layout before sampling the background.
+        root.postOnAnimation(()->root.postOnAnimation(()->{
+            if(generation!=optionGeneration||currentPage!=HOME||!optionWaiting)return;
+            if(keyboardVisible()){awaitOptions(generation,deadline);return;}
+            optionWaiting=false;showOptions();
+        }));
+    }
+    private int optionHeightLimit(){return Math.max(dp(80),Math.min((int)(root.getHeight()*.70f),root.getHeight()-homeSafe.top-homeSafe.bottom-dp(16)));}
+    private void showOptions(){
+        if(currentPage!=HOME||optionLayer!=null)return;
+        optionLayer=new FrameLayout(this);optionLayer.setClipChildren(false);optionLayer.setClickable(true);
+        root.addView(optionLayer,new FrameLayout.LayoutParams(-1,-1));
+        View scrim=new View(this);scrim.setBackgroundColor(dark?0x26000000:0x18000000);scrim.setContentDescription("关闭选择面板");scrim.setOnClickListener(v->closeOptions(true,null));optionLayer.addView(scrim,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout surface=glassSurface(32);
+        if(surface instanceof com.example.liquidglass.LiquidGlassView){
+            optionGlass=(com.example.liquidglass.LiquidGlassView)surface;optionGlass.setGlassTint(dark?0x80212630:0x66FFFFFF);
+        }
+        ScrollView container=new ScrollView(this);container.setFillViewport(false);container.setVerticalScrollBarEnabled(false);
+        LinearLayout list=column();list.setPadding(dp(16),dp(12),dp(16),dp(16));container.addView(list,new ScrollView.LayoutParams(-1,-2));
+        View handle=new View(this);handle.setBackground(outline(colorMix(muted,cardColor,.35f),3,0));LinearLayout.LayoutParams hl=new LinearLayout.LayoutParams(dp(36),dp(4));hl.gravity=Gravity.CENTER_HORIZONTAL;list.addView(handle,hl);gap(list,12);
+        buildCombinedOptions(list);
+        optionSheet=new GlassOptionSheet(this,surface,container,optionHeightLimit(),()->closeOptions(true,null));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);lp.leftMargin=homeSafe.left+dp(8);lp.rightMargin=homeSafe.right+dp(8);lp.bottomMargin=homeSafe.bottom+dp(8);optionLayer.addView(optionSheet,lp);
+        final GlassOptionSheet panel=optionSheet;
+        optionLayer.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(optionSheet==panel)panel.setHeightLimit(optionHeightLimit());});
+        // Do not sample or duplicate the composer underneath this modal plane.
+        if(homeOverlay!=null){View composer=homeOverlay.findViewWithTag("composer-wrap");if(composer!=null)composer.setVisibility(View.INVISIBLE);homeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);}
+        backdropHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        if(android.animation.ValueAnimator.areAnimatorsEnabled()){scrim.setAlpha(0);scrim.animate().alpha(1).setDuration(180).start();panel.setAlpha(0);panel.post(()->{if(optionSheet==panel&&!optionClosing){panel.setAlpha(1);panel.open();}});}
+    }
+    private void closeOptions(boolean restore,Runnable next){
+        if(optionWaiting){removeOptionsImmediately();if(next!=null)next.run();return;}
+        if(optionLayer==null||optionClosing)return;optionClosing=true;
+        final FrameLayout layer=optionLayer;final boolean reopen=restore&&optionRestoreIme;
+        final EditText input=manualInput;
+        if(android.animation.ValueAnimator.areAnimatorsEnabled())layer.getChildAt(0).animate().alpha(0).setDuration(150).start();
+        optionSheet.close(()->{
+            if(optionLayer!=layer)return;removeOptionsImmediately();
+            if(next!=null){next.run();return;}
+            if(reopen&&input!=null&&input==manualInput&&currentPage==HOME&&!manualBusy){
+                input.requestFocus();input.post(()->{if(input==manualInput&&input.hasFocus()&&optionLayer==null&&!optionWaiting)WindowCompat.getInsetsController(getWindow(),input).show(WindowInsetsCompat.Type.ime());});
+            }
+        });
+    }
+    private void removeOptionsImmediately(){
+        ++optionGeneration;optionWaiting=false;optionClosing=false;optionRestoreIme=false;
+        if(optionSheet!=null)optionSheet.dispose();
+        if(optionGlass!=null){optionGlass.setEnableDynamicBackground(false);optionGlass.setBackdropSource(null);}
+        if(optionLayer!=null&&root!=null)root.removeView(optionLayer);
+        optionLayer=null;optionSheet=null;optionGlass=null;
+        if(homeOverlay!=null){View composer=homeOverlay.findViewWithTag("composer-wrap");if(composer!=null)composer.setVisibility(View.VISIBLE);homeOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);}
+        if(backdropHost!=null&&drawerLayer==null)backdropHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+    private LinearLayout optionGroup(LinearLayout parent){
+        LinearLayout group=column();group.setBackground(outline(dark?0xe6262d38:0xeefafafa,20,0));group.setClipToOutline(true);parent.addView(group,new LinearLayout.LayoutParams(-1,-2));return group;
+    }
+    private void optionLine(LinearLayout group){
+        View line=new View(this);line.setBackgroundColor(colorMix(cardColor,muted,.24f));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,1);lp.leftMargin=dp(16);lp.rightMargin=dp(16);group.addView(line,lp);
+    }
+    private void choiceRow(LinearLayout group,String title,String subtitle,boolean chosen,Runnable click){
+        if(group.getChildCount()>0)optionLine(group);
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(52));row.setPadding(dp(16),dp(6),dp(16),dp(6));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24777777),null,outline(Color.WHITE,0,0)));
+        LinearLayout labels=column();TextView name=text(title,16,chosen?green:ink,false);labels.addView(name);
+        if(!subtitle.isEmpty()){TextView state=text(subtitle,12,muted,false);state.setMaxLines(2);state.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(state);}
+        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        TextView check=text(chosen?"✓":"",21,green,true);check.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);row.addView(check,new LinearLayout.LayoutParams(dp(30),-1));
+        row.setSelected(chosen);row.setFocusable(true);row.setOnClickListener(v->click.run());group.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private View optionSegments(String[] labels,int selected,java.util.function.IntConsumer change){
+        if(interfaceStyle()==NavigationChrome.GLASS&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+            NavigationChrome.StyledGlassTabBar tabs=new NavigationChrome.StyledGlassTabBar(this);
+            tabs.setTabTitles(java.util.Arrays.asList(labels));
+            tabs.setSegmentMode(true);
+            tabs.setSelectedIndex(selected);
+            boolean reduce=prefs.getBoolean("glass_reduce_transparency",false)||com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this);
+            tabs.applyAppearance(dark,reduce,green,ink);
+            tabs.setOnTabSelected(index->{tabs.applyForeground();change.accept(index);return kotlin.Unit.INSTANCE;});
+            tabs.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                @Override public void onViewAttachedToWindow(View v){tabs.setBackdropSource(backdropHost);tabs.setEnableDynamicBackground(!reduce);tabs.applyForeground();}
+                @Override public void onViewDetachedFromWindow(View v){tabs.setEnableDynamicBackground(false);tabs.setBackdropSource(null);}
+            });
+            return tabs;
+        }
+        // Static selection for Material and system-disabled animations.
+        LinearLayout row=new LinearLayout(this);row.setPadding(dp(4),dp(4),dp(4),dp(4));row.setBackground(outline(soft,24,0));
+        Button[] buttons=new Button[labels.length];
+        java.util.function.IntConsumer style=chosen->{for(int i=0;i<buttons.length;i++){buttons[i].setBackground(outline(i==chosen?cardColor:Color.TRANSPARENT,20,0));buttons[i].setTextColor(i==chosen?green:ink);buttons[i].setSelected(i==chosen);}};
+        for(int i=0;i<labels.length;i++){final int index=i;Button b=composerTextButton();b.setText(labels[i]);buttons[i]=b;row.addView(b,new LinearLayout.LayoutParams(0,dp(44),1));b.setOnClickListener(v->{style.accept(index);change.accept(index);});}
+        style.accept(selected);return row;
+    }
+    private void buildCombinedOptions(LinearLayout list){
+        OptionSwitchContent content=new OptionSwitchContent(this);
+        java.util.function.IntConsumer refresh=index->{
+            LinearLayout next=column();if(index==0)buildLanguageOptions(next);else buildModelOptions(next);
+            content.replace(next,index);
+        };
+        list.addView(optionSegments(new String[]{"语言","模型"},0,refresh),new LinearLayout.LayoutParams(-1,-2));gap(list,12);
+        list.addView(content,new LinearLayout.LayoutParams(-1,-2));refresh.accept(0);
+    }
+    private void buildLanguageOptions(LinearLayout list){
+        list.addView(text("翻译语言",20,ink,true));gap(list,12);
+        OptionSwitchContent rows=new OptionSwitchContent(this);
+        java.util.function.IntConsumer refresh=side->{
+            LinearLayout group=column();group.setBackground(outline(dark?0xe6262d38:0xeefafafa,20,0));group.setClipToOutline(true);
+            boolean choosingSource=side==0;String[] labels=choosingSource?ManualLanguagePair.SOURCES:TARGET_LABELS;
+            for(int i=0;i<labels.length;i++){final int chosen=i;choiceRow(group,labels[i],"",i==(choosingSource?manualSource():manualTarget()),()->{
+                prefs.edit().putInt(choosingSource?"manual_source":"home_target_v1491",chosen).apply();updateManualUi();closeOptions(true,null);
+            });}
+            rows.replace(group,side);
+        };
+        list.addView(optionSegments(new String[]{"原文 · "+ManualLanguagePair.SOURCES[manualSource()],"译文 · "+TARGET_LABELS[manualTarget()]},0,refresh),new LinearLayout.LayoutParams(-1,-2));
+        gap(list,8);list.addView(rows,new LinearLayout.LayoutParams(-1,-2));refresh.accept(0);
+    }
+    private boolean configuredManualApi(){
+        try{return !ApiKeys.read(prefs.getString("ai_key","")).trim().isEmpty()&&!prefs.getString("ai_model","").trim().isEmpty()&&AiTranslator.completionUrl(prefs.getString("ai_endpoint",""))!=null;}catch(Exception e){return false;}
+    }
+    private void buildModelOptions(LinearLayout list){
+        list.addView(text("翻译模型",20,ink,true));gap(list,12);
+        LinearLayout group=optionGroup(list);LocalModels.Entry local=LocalModels.selected(this);boolean configured=configuredManualApi();
+        String[] statuses={manualReady(0)?"可离线使用":modelQueryInFlight?"检查中":"未下载 · 前往管理语言包",local==null?"未下载 · 前往管理模型":local.label,configured?"在线 · "+prefs.getString("ai_model",""):"未配置 · 前往第三方 API"};
+        for(int i=0;i<manualEngines.length;i++){final int chosen=i;choiceRow(group,manualEngines[i],statuses[i],i==manualEngine()&&manualReady(i),()->{
+            if(chosen==0&&!manualReady(0)){closeOptions(false,()->showSettingsDetail(SET_MODELS));return;}
+            if(chosen==1&&!LocalModelTranslator.ready(this)){closeOptions(false,()->showSettingsDetail(SET_MODELS));return;}
+            if(chosen==2&&!configuredManualApi()){closeOptions(false,this::apiPage);return;}
+            if(chosen==2&&manualEngine()!=2){closeOptions(false,()->new AlertDialog.Builder(this).setTitle("使用第三方 API？").setMessage("发送翻译时，输入的原文会发送给已配置的第三方服务。请不要输入敏感信息。").setNegativeButton("取消",null).setPositiveButton("同意",(x,y)->{prefs.edit().putInt("manual_engine",2).apply();updateManualUi();}).show());return;}
+            prefs.edit().putInt("manual_engine",chosen).apply();updateManualUi();closeOptions(true,null);
+        });}
+        if(ManualLanguagePair.chinese(manualSource())){gap(list,8);TextView hint=text("繁简转换仍在设备本地完成。",12,muted,false);list.addView(hint);}
+    }
+    private void renderConversation(){renderConversation(0);}
+    private void renderConversation(int animation){
+        if(chatStream==null)return;chatStream.removeAllViews();pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
+        for(int i=0;i<conversation.size();i++){String[] pair=conversation.get(i);addConversationRow(pair[0],pair[1],animation==2&&i==conversation.size()-1?2:0);}
+        if(manualBusy&&!pendingOriginal.isEmpty())addPendingRow(animation==1);
+        View welcome=page.findViewWithTag("welcome");if(welcome!=null)welcome.setVisibility(conversation.isEmpty()&&!manualBusy?View.VISIBLE:View.GONE);
+        if(!conversation.isEmpty()||manualBusy)scrollToChatEnd();
+    }
+    private void addPendingRow(boolean animate){
+        if(chatStream==null)return;
+        View welcome=page.findViewWithTag("welcome");if(welcome!=null)welcome.setVisibility(View.GONE);
+        addConversationRow(pendingOriginal,"",animate?1:0);
+        pendingSourceView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-2);
+        pendingResultView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-1);
+        pendingResultView.animate().cancel();pendingResultView.setAlpha(1f);pendingResultView.setTranslationY(0);pendingResultView.setVisibility(View.GONE);
+        pendingIndicator=new TranslationActivityIndicator(this,green);LinearLayout.LayoutParams indicatorLp=new LinearLayout.LayoutParams(dp(56),dp(48));indicatorLp.leftMargin=dp(4);chatStream.addView(pendingIndicator,indicatorLp);
+        if(animate)animateMessage(pendingIndicator,dp(8));scrollToChatEnd();
+    }
+    private void addConversationRow(String original,String translated,int animation){
+        TextView source=text(original,16,ink,false);source.setTextIsSelectable(true);source.setPadding(dp(16),dp(12),dp(16),dp(12));source.setBackground(outline(soft,20,0));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.gravity=Gravity.END;lp.leftMargin=dp(32);lp.topMargin=dp(16);chatStream.addView(source,lp);
+        TextView result=text(translated,23,ink,false);result.setTextIsSelectable(true);result.setPadding(dp(4),dp(16),dp(4),dp(12));chatStream.addView(result,new LinearLayout.LayoutParams(-1,-2));
+        if(animation==1){animateMessage(source,dp(12));animateMessage(result,dp(8));}
+        if(animation==2)animateMessage(result,dp(8));
+    }
+    private void animateMessage(View view,int offset){
+        if(!android.animation.ValueAnimator.areAnimatorsEnabled())return;
+        view.animate().cancel();view.setAlpha(0f);view.setTranslationY(offset);view.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+    private void scrollToChatEnd(){final ScrollView target=scroll;if(target!=null)target.post(()->{if(currentPage==HOME&&scroll==target){int y=Math.max(0,target.getChildAt(0).getHeight()-target.getHeight());if(android.animation.ValueAnimator.areAnimatorsEnabled())target.smoothScrollTo(0,y);else target.scrollTo(0,y);}});}
     private void updateManualUi(){
         if(manualInput!=null)manualInput.setEnabled(!manualBusy);
-        if(manualButton!=null){manualButton.setEnabled(!manualBusy&&!manualDraft.trim().isEmpty());manualButton.setText(manualBusy?"翻译中…":"翻译");}
-        if(manualSourceButton!=null)manualSourceButton.setEnabled(!manualBusy);if(manualTargetButton!=null)manualTargetButton.setEnabled(!manualBusy);
-        if(manualOriginalView!=null)setText(manualOriginalView,manualResult.isEmpty()?"译文":manualDraft.trim());
-        if(manualResultView!=null)setText(manualResultView,manualResult.isEmpty()?"等待翻译":manualResult);
-        if(manualStatusView!=null)setText(manualStatusView,manualStatus.isEmpty()?manualEngineLabel():manualStatus);
+        if(manualButton!=null){
+            boolean enabled=!manualBusy&&!manualDraft.trim().isEmpty()&&manualReady(manualEngine());manualButton.setEnabled(enabled);
+            manualButton.setBackground(outline(enabled?green:soft,24,0));manualButton.setColorFilter(enabled?primaryInk:muted);
+            manualButton.setAlpha(enabled?1f:.72f);manualButton.setContentDescription(manualBusy?"正在翻译":"发送翻译");
+        }
+        if(composerLanguage!=null){composerLanguage.setText(ManualLanguagePair.SOURCES[manualSource()]);composerLanguage.setContentDescription("原文 "+ManualLanguagePair.SOURCES[manualSource()]+"，译文 "+TARGET_LABELS[manualTarget()]+"，模型 "+manualEngines[manualEngine()]+"，打开语言和模型选项");composerLanguage.setEnabled(!manualBusy);}
+        if(composerStatus!=null){String message=manualStatus.isEmpty()?manualUnavailable():manualStatus;composerStatus.setText(message);composerStatus.setVisibility(message.isEmpty()||manualBusy?View.GONE:View.VISIBLE);}
+        if(composerGlow!=null)composerGlow.state(manualInput!=null&&manualInput.hasFocus(),manualBusy);
+    }
+    private void completeManual(String result,String message){
+        if(isDestroyed())return;
+        manualBusy=false;manualStatus=message;
+        boolean success=result!=null&&!result.trim().isEmpty();
+        if(success){
+            history.append(pendingOriginal,result);syncConversation();saveHistory();
+            manualDraft="";manualStatus="";if(manualInput!=null)manualInput.setText("");
+        }else{manualDraft=pendingOriginal;if(manualInput!=null)manualInput.setText(manualDraft);manualStatus=message;}
+        pendingOriginal="";updateManualUi();
+        if(success&&pendingResultView!=null&&pendingResultView.getParent()==chatStream){
+            if(pendingIndicator!=null)chatStream.removeView(pendingIndicator);pendingResultView.setVisibility(View.VISIBLE);pendingResultView.animate().cancel();pendingResultView.setText(result);pendingResultView.setTextColor(ink);animateMessage(pendingResultView,dp(8));
+            while(chatStream.getChildCount()>conversation.size()*2){chatStream.removeViewAt(0);}
+            pendingResultView=null;pendingSourceView=null;pendingIndicator=null;scrollToChatEnd();
+        }else renderConversation();
     }
     private void translateManual(){
-        if(manualBusy||manualDraft.trim().isEmpty())return;
-        final String original=manualDraft.trim();
-        final SourceLanguage source=SourceLanguage.values()[manualSource()];
+        if(manualBusy||optionWaiting||optionLayer!=null||manualDraft.trim().isEmpty())return;
+        final String original=manualDraft.trim();final SourceLanguage source=SourceLanguage.values()[Math.min(manualSource(),SourceLanguage.TRADITIONAL_CHINESE.ordinal())];
         final TargetLanguage target=TargetLanguage.at(manualTarget());
-        // Ordinary text translation deliberately uses ML Kit without sending text to a third-party API.
+        int engine=manualEngine();
+        if(!manualReady(engine)){manualStatus=manualUnavailable();updateManualUi();return;}
+        String key=engine==2?ApiKeys.read(prefs.getString("ai_key","")):"";
+        if(!source.isChineseScript()&&engine==2&&key.trim().isEmpty()){manualStatus="请先在设置 → 第三方 API 中配置密钥";updateManualUi();return;}
+        if(!source.isChineseScript()&&engine==1&&!LocalModelTranslator.ready(this)){manualStatus="请先导入本地模型";updateManualUi();return;}
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         if(manualInput!=null)manualInput.clearFocus();
-        manualBusy=true;manualResult="";manualStatus="正在准备离线翻译模型…";updateManualUi();
+        manualBusy=true;pendingOriginal=original;manualDraft="";if(manualInput!=null)manualInput.setText("");manualStatus="";updateManualUi();addPendingRow(true);
         if(source.isChineseScript()){
-            manualStatus="正在本机转换…";updateManualUi();
-            new Thread(()->{String value="",message;try{value=target.convert(original);message="本机繁简转换 · 已完成";}catch(Exception ex){message="中文书写形式转换失败";}
-                final String result=value,feedback=message;ui.post(()->{if(isDestroyed())return;manualResult=result;manualStatus=feedback;manualBusy=false;updateManualUi();});
-            },"script-conversion").start();return;
+            new Thread(()->{try{String value=target.convert(original);ui.post(()->completeManual(value,""));}catch(Exception e){ui.post(()->completeManual(null,"中文转换失败"));}},"script-conversion").start();return;
+        }
+        if(engine==1||engine==2){
+            AiTranslator.Callback cb=new AiTranslator.Callback(){
+                public void success(String value){closeManualEngines();completeManual(value,"");}
+                public void failure(Exception e){closeManualEngines();completeManual(null,engine==1?"本地翻译失败，请检查模型":"API 翻译失败，请检查配置和网络");}
+            };
+            try{
+                if(engine==1){manualLocal=new LocalModelTranslator(this,ui);manualLocal.translate(original,source.nameChinese,target,cb);}
+                else{manualAi=new AiTranslator(ui);manualAi.translate(original,source.nameChinese,prefs.getString("ai_endpoint",""),key,prefs.getString("ai_model","gpt-4o-mini"),false,false,target,cb);}
+            }catch(Exception e){closeManualEngines();completeManual(null,"无法初始化翻译引擎");}return;
         }
         final Translator client;
-        try{client=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(source.mlCode)
-                .setTargetLanguage(TranslateLanguage.CHINESE).build());manualTranslator=client;}
-        catch(Exception e){manualBusy=false;manualStatus="无法初始化翻译";updateManualUi();return;}
-        client.downloadModelIfNeeded(new DownloadConditions.Builder().build())
-            .addOnSuccessListener(v->{
-                if(isDestroyed()||manualTranslator!=client)return;
-                manualStatus="正在本机翻译…";updateManualUi();
-                client.translate(original).addOnSuccessListener(value->{
-                    if(isDestroyed()||manualTranslator!=client)return;
-                    try{manualResult=target.convert(value);manualStatus=source.nameChinese+" → "+target.label+" · 已完成";}
-                    catch(Exception ex){manualResult="";manualStatus="中文书写形式转换失败";}
-                    finishManual(client);
-                }).addOnFailureListener(e->{if(manualTranslator==client){manualStatus="翻译失败，请重试";finishManual(client);}});
-            }).addOnFailureListener(e->{if(manualTranslator==client){manualStatus="离线模型下载失败，请检查网络后重试";finishManual(client);}});
+        try{client=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(source.mlCode).setTargetLanguage(TranslateLanguage.CHINESE).build());manualTranslator=client;}
+        catch(Exception e){completeManual(null,"无法初始化翻译");return;}
+        // Homepage never starts an implicit model download: only explicit management can do so.
+        client.translate(original).addOnSuccessListener(value->{if(manualTranslator!=client||isDestroyed())return;try{finishManual(client,target.convert(value),"");}catch(Exception e){finishManual(client,null,"中文转换失败");}})
+          .addOnFailureListener(e->{finishManual(client,null,"翻译失败，请检查已安装模型");refreshOfflineModels();});
     }
-    private void finishManual(Translator client){
-        if(manualTranslator!=client)return;manualTranslator=null;client.close();manualBusy=false;updateManualUi();
+    private void closeManualEngines(){if(manualLocal!=null){manualLocal.close();manualLocal=null;}if(manualAi!=null){manualAi.close();manualAi=null;}}
+    private void finishManual(Translator client,String result,String message){
+        if(manualTranslator!=client)return;manualTranslator=null;client.close();completeManual(result,message);
     }
     private void showTranslate() {
         LinearLayout content=shell("翻译",TRANSLATE);
-        LinearLayout controls=card();content.addView(controls);
-        status=text("",14,muted,true);controls.addView(status);gap(controls,8);
-        LinearLayout actions=new LinearLayout(this);
-        start=button("开始翻译",true);actions.addView(start,new LinearLayout.LayoutParams(0,dp(48),1));start.setOnClickListener(v->begin());
-        stop=button("停止",false);LinearLayout.LayoutParams stopParams=new LinearLayout.LayoutParams(0,dp(48),1);stopParams.leftMargin=dp(8);actions.addView(stop,stopParams);
-        stop.setOnClickListener(v->{stopService(new Intent(this,CaptureService.class));starting=false;setStatus("已停止翻译");});controls.addView(actions);gap(content,12);
+        addCaptureLanguageCard(content);gap(content,12);
+        start=button("开始翻译",true);content.addView(start,new LinearLayout.LayoutParams(-1,-2));
+        start.setOnClickListener(v->{
+            if(CaptureService.running||starting){
+                stopService(new Intent(this,CaptureService.class));starting=false;setStatus("已停止翻译");
+            }else if(!locked())begin();
+            refreshState();
+        });
+        status=text("",13,muted,false);status.setGravity(Gravity.CENTER);gap(content,8);content.addView(status);gap(content,12);
 
-        LinearLayout models=card();content.addView(models);models.addView(text("翻译引擎",18,ink,true));
+        LinearLayout models=card();content.addView(models);models.setPadding(dp(12),dp(12),dp(12),0);models.addView(text("翻译引擎",16,ink,true));gap(models,8);
         boolean chinese=SourceLanguage.selected(prefs).isChineseScript();
-        if(chinese){models.addView(text("本机繁简转换 · 中文专用 OCR，无需下载翻译模型或上传文字。",14,muted,false));}
+        if(chinese){models.addView(text("本机繁简转换 · 中文专用 OCR，无需下载翻译模型或上传文字。",14,muted,false));gap(models,12);}
         else {
         RadioGroup engines=new RadioGroup(this);engineGroup=engines;
-        String[] names={"Google ML Kit · 离线","本地下载模型 · 离线","第三方 API · 在线"};
-        for(int i=0;i<names.length;i++){RadioButton r=new RadioButton(this);r.setId(200+i);r.setText(names[i]);styleChoice(r,false);RadioGroup.LayoutParams lp=new RadioGroup.LayoutParams(-1,-2);lp.topMargin=dp(8);engines.addView(r,lp);}
+        String[] names={"Google 离线翻译","本地模型 · 离线","第三方 API · 在线"};
+        for(int i=0;i<names.length;i++){
+            RadioButton r=new PressFeedback.AnimatedRadioButton(this);r.setId(200+i);r.setText(names[i]);
+            styleEngineRow(r);engines.addView(r,new RadioGroup.LayoutParams(-1,-2));if(i<names.length-1)divider(engines);
+        }
         engines.check(200+selectedEngine());models.addView(engines);
-        engineSummary=text(engineName(),13,muted,false);models.addView(engineSummary);
+        engineSummary=text(selectedEngine()==0?"":engineName(),13,muted,false);
+        engineSummary.setPadding(dp(8),0,dp(8),dp(8));engineSummary.setVisibility(selectedEngine()==0?View.GONE:View.VISIBLE);models.addView(engineSummary);
         List<LocalModels.Entry> entries=LocalModels.entries(this);
         if(selectedEngine()==1&&!entries.isEmpty()){
             Spinner picker=new Spinner(this);modelPicker=picker;ArrayAdapter<LocalModels.Entry> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,entries);
@@ -398,7 +924,8 @@ public final class MainActivity extends AppCompatActivity {
                 }
             });models.addView(picker,new LinearLayout.LayoutParams(-1,dp(48)));
         }
-        gap(models,8);Button manage=button(selectedEngine()==2?"配置第三方 API":"管理本地模型",false);models.addView(manage);manage.setOnClickListener(v->{if(selectedEngine()==2)apiPage();else openSettingsSection(false);});
+        divider(models);menuRow(models,"管理本地模型",()->openSettingsSection(false));
+        if(selectedEngine()==2){divider(models);menuRow(models,"配置第三方 API",()->apiPage());}
         engines.setOnCheckedChangeListener((g,id)->{
             int chosen=id-200;if(chosen<0||chosen>2||chosen==selectedEngine())return;
             if(locked()){g.check(200+selectedEngine());Toast.makeText(this,"请先停止翻译",Toast.LENGTH_SHORT).show();return;}
@@ -409,21 +936,20 @@ public final class MainActivity extends AppCompatActivity {
         });
         }
         gap(content,12);
-        addCaptureLanguageCard(content);gap(content,12);
         LinearLayout screen=card();content.addView(screen);
+        screen.addView(text("识别选项",16,ink,true));gap(screen,8);
         screenMode=toggle("屏幕文字翻译",prefs.getBoolean("screen_enabled",true));screen.addView(screenMode);gap(screen,8);
         detail(screen,"识别说明","屏幕文字 → 悬浮字幕","识别屏幕中的文字，并显示悬浮字幕。");gap(screen,8);
         screenResult=text("等待屏幕译文",16,ink,false);screen.addView(screenResult);
         screenMode.setOnCheckedChangeListener((b,checked)->{if(locked())return;prefs.edit().putBoolean("screen_enabled",checked).apply();refreshState();});
-        gap(content,12);
-        LinearLayout speech=card();content.addView(speech);
+        gap(screen,12);divider(screen);gap(screen,8);
+        LinearLayout speech=screen;
         voiceMode=toggle("系统语音翻译",!chinese&&prefs.getBoolean("voice_enabled",false));speech.addView(voiceMode);gap(speech,8);
         detail(speech,"识别说明","设备播放声音 · 不读取麦克风","识别设备播放的声音，不读取麦克风。仅支持系统允许捕获的音频。");
         TextView speechReady=text(speechModelDescription(),13,muted,false);gap(speech,8);
         voiceResult=text("等待语音译文",16,ink,false);speech.addView(voiceResult);
         voiceMode.setOnCheckedChangeListener((b,checked)->{
             if(locked()||chinese){return;}
-            if(checked&&Build.VERSION.SDK_INT<29){voiceMode.setChecked(false);Toast.makeText(this,"需要 Android 10+",Toast.LENGTH_LONG).show();return;}
             if(checked&&!prefs.getBoolean("voice_enabled",false)){
                 new AlertDialog.Builder(this).setTitle("启用系统语音翻译？").setMessage("通过系统共享许可读取允许捕获的媒体声音，使用离线 Vosk 转写。第三方 API 模式可能上传转写文字。").setPositiveButton("开启",(d,w)->{prefs.edit().putBoolean("voice_enabled",true).apply();refreshState();}).setNegativeButton("取消",(d,w)->voiceMode.setChecked(false)).setOnCancelListener(d->voiceMode.setChecked(false)).show();
             }else if(!checked)prefs.edit().putBoolean("voice_enabled",false).apply();
@@ -432,11 +958,29 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout speechRow=new LinearLayout(this);speechRow.setGravity(Gravity.CENTER_VERTICAL);speechRow.addView(speechReady,new LinearLayout.LayoutParams(0,-2,1));Button speechSettings=button(PlaybackSpeech.ready(this,SourceLanguage.selected(prefs))?"管理":"下载",false);speechRow.addView(speechSettings);speech.addView(speechRow);speechSettings.setEnabled(!chinese);speechSettings.setOnClickListener(v->openSettingsSection(true));
         refreshState();
     }
+    private void styleEngineRow(RadioButton row){
+        row.setButtonDrawable(null);row.setMinHeight(dp(52));row.setMinimumHeight(dp(52));
+        row.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);row.setTextSize(16);
+        row.setPadding(dp(8),dp(12),dp(8),dp(12));
+        row.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},new int[]{muted,green,ink}));
+        Drawable check=new Drawable(){
+            final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(Canvas c){Rect b=getBounds();paint.setColor(green);paint.setStrokeWidth(dp(2));paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStyle(Paint.Style.STROKE);
+                Path p=new Path();p.moveTo(b.left+dp(4),b.top+dp(12));p.lineTo(b.left+dp(9),b.top+dp(17));p.lineTo(b.left+dp(20),b.top+dp(6));c.drawPath(p,paint);}
+            @Override public void setAlpha(int a){paint.setAlpha(a);}
+            @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
+            @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        };
+        android.graphics.drawable.StateListDrawable mark=new android.graphics.drawable.StateListDrawable();
+        mark.addState(new int[]{android.R.attr.state_checked},check);mark.addState(new int[]{},new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        mark.setBounds(0,0,dp(24),dp(24));row.setCompoundDrawablesRelative(null,null,mark,null);row.setCompoundDrawablePadding(dp(8));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x14777777),outline(Color.TRANSPARENT,14,0),null));
+    }
     private void selectEngine(int index){
         prefs.edit().putBoolean("ai_enabled",index==2).putBoolean("local_llm",index==1).putBoolean("ai_thinking",false).putBoolean("ai_web_search",false).apply();
         idleStatus="";showTranslate();
     }
-    private boolean locked(){return CaptureService.running||starting||downloading||askingCapture||importing||testingLocal;}
+    private boolean locked(){return CaptureService.running||starting||downloading||askingCapture||importing||testingLocal||modelDownload>=0;}
     private String speechModelDescription(){
         SourceLanguage lang=SourceLanguage.selected(prefs);
         if(!lang.supportsVoice())return "繁简转换仅处理文字。语音翻译请选择日语、英语或德语。";
@@ -451,7 +995,7 @@ public final class MainActivity extends AppCompatActivity {
         menuRow(group,"本地模型","导入、下载与测试",()->showSettingsDetail(SET_MODELS));divider(group);
         menuRow(group,"系统音频识别",speechModelDescription(),()->showSettingsDetail(SET_AUDIO));
         gap(content,16);content.addView(text("应用",13,muted,true));gap(content,8);LinearLayout app=card();content.addView(app);app.setPadding(dp(12),0,dp(12),0);
-        menuRow(app,"个性化","底栏、壁纸与主题取色",()->showSettingsDetail(SET_APPEARANCE));divider(app);
+        menuRow(app,"个性化","界面风格、壁纸与主题取色",()->showSettingsDetail(SET_APPEARANCE));divider(app);
         menuRow(app,"隐私与权限","屏幕共享与悬浮窗",()->showSettingsDetail(SET_PRIVACY));divider(app);
         menuRow(app,"第三方 API","服务商与密钥管理",()->apiPage());divider(app);
         menuRow(app,"关于","MuYi "+ReleaseCheck.CURRENT,()->aboutPage());
@@ -459,7 +1003,6 @@ public final class MainActivity extends AppCompatActivity {
     private void showSettingsDetail(int section){
         String[] titles={"翻译语言","个性化","字幕与识别","本地模型","系统音频识别","隐私与权限"};
         LinearLayout content=shell(titles[section-SET_LANGUAGE],section);
-        Button back=button("‹ 返回设置",false);content.addView(back);back.setOnClickListener(v->showSettings());gap(content,12);
         if(section==SET_LANGUAGE){addCaptureLanguageCard(content);return;}
         if(section==SET_APPEARANCE){addBackgroundSettings(content);return;}
         if(section==SET_SUBTITLE){
@@ -487,7 +1030,7 @@ public final class MainActivity extends AppCompatActivity {
         display.addView(text("扫描频率",14,ink,true));addOptions(display,"speed",new String[]{"快速 · 0.7 秒","均衡 · 1.4 秒","省电 · 2.2 秒"},1);
             return;
         }
-        if(section==SET_MODELS){addAiSettings(content);return;}
+        if(section==SET_MODELS){addOfflineModelCard(content);gap(content,12);addAiSettings(content);return;}
         if(section==SET_AUDIO){
         LinearLayout audio=card();speechSettingsAnchor=audio;content.addView(audio);audio.addView(text("系统音频识别",20,ink,true));gap(audio,8);
         detail(audio,"识别说明","Vosk · 离线模型约 40–50 MB","为当前原文语言安装模型，再到翻译页开启系统语音。视频、音乐和游戏可由系统捕获时才有效；通话和受保护内容不支持。");
@@ -501,7 +1044,7 @@ public final class MainActivity extends AppCompatActivity {
         download.setEnabled(!downloadingSpeech&&!PlaybackSpeech.ready(this,lang));download.setOnClickListener(v->{
             if(downloadingSpeech)return;downloadingSpeech=true;download.setEnabled(false);speechStatus.setText("正在下载…");
             new Thread(()->{try{PlaybackSpeech.download(getApplicationContext(),lang,msg->ui.post(()->speechStatus.setText(msg)));ui.post(()->{downloadingSpeech=false;speechStatus.setText("已安装；重新开始翻译即可");if(!isDestroyed()&&currentPage==SET_AUDIO&&!isInCurrentBody(speechStatus))showSettingsDetail(SET_AUDIO);else if(!isDestroyed()&&(currentPage==SETTINGS||currentPage==TRANSLATE))showPage(currentPage);});}
-                catch(Exception e){ui.post(()->{downloadingSpeech=false;download.setEnabled(true);speechStatus.setText("下载失败："+e.getClass().getSimpleName()+"，请重试");if(!isDestroyed()&&currentPage==SET_AUDIO&&!isInCurrentBody(speechStatus))showSettingsDetail(SET_AUDIO);else if(!isDestroyed()&&(currentPage==SETTINGS||currentPage==TRANSLATE))showPage(currentPage);});}},"model-download").start();
+                catch(Exception e){ui.post(()->{downloadingSpeech=false;download.setEnabled(true);speechStatus.setText(getString(R.string.speech_download_error,e.getClass().getSimpleName()));if(!isDestroyed()&&currentPage==SET_AUDIO&&!isInCurrentBody(speechStatus))showSettingsDetail(SET_AUDIO);else if(!isDestroyed()&&(currentPage==SETTINGS||currentPage==TRANSLATE))showPage(currentPage);});}},"model-download").start();
         });
         }
             return;
@@ -512,7 +1055,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void menuRow(LinearLayout host,String title,Runnable action){menuRow(host,title,"",action);}
     private void menuRow(LinearLayout host,String title,String summary,Runnable action){
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(8),dp(12),dp(8),dp(12));row.setMinimumHeight(dp(56));
+        LinearLayout row=new PressFeedback.AnimatedRow(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(8),dp(12),dp(8),dp(12));row.setMinimumHeight(dp(56));
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x14777777),outline(Color.TRANSPARENT,12,0),null));
         LinearLayout labels=column();row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(text(title,16,ink,true));
         if(!summary.isEmpty()){TextView sub=text(summary,13,muted,false);sub.setMaxLines(1);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);labels.addView(sub);}
@@ -521,27 +1064,38 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void aboutPage(){
         LinearLayout content=shell("关于",ABOUT);
-        Button back=button("‹  返回设置",false);content.addView(back);back.setOnClickListener(v->showSettings());gap(content,12);
         LinearLayout product=card();content.addView(product);
         product.addView(text("MuYi",24,ink,true));product.addView(text("当前版本 "+ReleaseCheck.CURRENT,14,muted,false));gap(product,12);
         product.addView(text("更新内容",18,ink,true));gap(product,8);
-        try(java.io.BufferedReader log=new java.io.BufferedReader(new InputStreamReader(getAssets().open("changelog.txt"),java.nio.charset.StandardCharsets.UTF_8))){
-            String line;
-            while((line=log.readLine())!=null){
-                if(line.isEmpty()){gap(product,12);continue;}
-                boolean heading=line.startsWith("1.");
-                product.addView(text(line,heading?16:14,heading?ink:muted,heading));
+        try(java.io.Reader log=new InputStreamReader(getAssets().open("changelog.txt"),java.nio.charset.StandardCharsets.UTF_8)){
+            List<ChangeHistory.Entry> entries=ChangeHistory.read(log);
+            if(entries.isEmpty())product.addView(text(getString(R.string.history_missing),14,muted,false));
+            else{
+                ChangeHistory.Entry latest=entries.get(0);
+                product.addView(text(latest.title,16,ink,true));gap(product,8);
+                product.addView(text(latest.details,14,muted,false));
+                if(entries.size()>1){
+                    gap(content,12);
+                    LinearLayout history=card();history.setPadding(dp(12),0,dp(12),0);content.addView(history);
+                    LinearLayout old=column();old.setVisibility(View.GONE);
+                    expandableHeader(history,getString(R.string.previous_versions,entries.size()-1),old);
+                    history.addView(old,new LinearLayout.LayoutParams(-1,-2));
+                    for(int i=1;i<entries.size();i++){
+                        ChangeHistory.Entry entry=entries.get(i);divider(old);
+                        TextView details=text(entry.details,14,muted,false);details.setPadding(dp(8),0,dp(8),dp(12));details.setVisibility(View.GONE);
+                        expandableHeader(old,entry.title,details);old.addView(details,new LinearLayout.LayoutParams(-1,-2));
+                    }
+                }
             }
-        }catch(IOException missing){product.addView(text("请到项目仓库查看更新记录",14,muted,false));}
+        }catch(IOException missing){product.addView(text(getString(R.string.history_missing),14,muted,false));}
         gap(content,12);
-        LinearLayout links=card();content.addView(links);links.addView(text("项目仓库",18,ink,true));gap(links,8);
-        TextView address=text(ReleaseCheck.REPO,13,muted,false);address.setTextIsSelectable(true);links.addView(address);gap(links,8);
-        Button repo=button("打开 GitHub 仓库",false);links.addView(repo);repo.setOnClickListener(v->openWeb(ReleaseCheck.REPO));
-        Button releases=button("查看发行版",false);links.addView(releases);releases.setOnClickListener(v->openWeb(ReleaseCheck.RELEASES));
-        gap(links,12);Button check=button("检查更新",true);links.addView(check);check.setEnabled(!checkingUpdate);
-        TextView state=text(checkingUpdate?"正在查询 GitHub…":updateStatus,13,muted,false);links.addView(state);
+        LinearLayout links=card();links.setPadding(dp(12),0,dp(12),0);content.addView(links);
+        menuRow(links,"GitHub 仓库","namex1918-boop/MuYi",()->openWeb(ReleaseCheck.REPO));divider(links);
+        menuRow(links,"发行版","查看历史安装包",()->openWeb(ReleaseCheck.RELEASES));
+        gap(content,12);Button check=button("检查更新",true);content.addView(check);check.setEnabled(!checkingUpdate);
+        TextView state=text(checkingUpdate?getString(R.string.checking_github):updateStatus,13,muted,false);content.addView(state);
         check.setOnClickListener(v->{
-            if(checkingUpdate)return;checkingUpdate=true;check.setEnabled(false);state.setText("正在查询 GitHub…");
+            if(checkingUpdate)return;checkingUpdate=true;check.setEnabled(false);state.setText(getString(R.string.checking_github));
             new Thread(()->{
                 String result;
                 try{String tag=ReleaseCheck.latest();try{int c=ReleaseCheck.compare(tag,ReleaseCheck.CURRENT);
@@ -551,15 +1105,36 @@ public final class MainActivity extends AppCompatActivity {
                 final String message=result;ui.post(()->{checkingUpdate=false;updateStatus=message;if(isDestroyed())return;if(currentPage==ABOUT){if(state.isAttachedToWindow()&&state.getParent()!=null&&isInCurrentBody(state)){check.setEnabled(true);state.setText(message);}else aboutPage();}});
             },"github-release-check").start();
         });
-        links.addView(text("仅查询公开 GitHub 发行信息，不读取密钥，不自动下载安装包。",12,muted,false));
+        content.addView(text("仅查询公开 GitHub 发行信息，不读取密钥，不自动下载安装包。",12,muted,false));
+    }
+    private void expandableHeader(LinearLayout host,String title,View details){
+        LinearLayout row=new PressFeedback.AnimatedRow(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(52));row.setPadding(dp(8),dp(12),dp(8),dp(12));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x14777777),outline(Color.TRANSPARENT,14,0),null));
+        row.addView(text(title,15,ink,true),new LinearLayout.LayoutParams(0,-2,1));
+        TextView arrow=text("›",24,muted,false);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(arrow);
+        row.setFocusable(true);row.setContentDescription(getString(R.string.expand_state,title));row.setOnClickListener(v->{
+            boolean expanded=details.getVisibility()!=View.VISIBLE;details.setVisibility(expanded?View.VISIBLE:View.GONE);
+            arrow.setRotation(expanded?90f:0f);row.setContentDescription(getString(expanded?R.string.collapse_state:R.string.expand_state,title));
+            if(navigation!=null)navigation.refresh();
+        });host.addView(row,new LinearLayout.LayoutParams(-1,-2));
     }
     private boolean isInCurrentBody(View v){android.view.ViewParent parent=v.getParent();while(parent instanceof View){if(parent==body)return true;parent=parent.getParent();}return false;}
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){Toast.makeText(this,"无法打开浏览器",Toast.LENGTH_SHORT).show();}}
     private File backgroundFile(){return new File(getFilesDir(),"custom-background.jpg");}
     private Drawable backgroundDrawable(){return new Drawable(){
+        private Shader gradient;private int gw,gh;
         private final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         @Override public void draw(Canvas c){
             Rect b=getBounds();brush.setColor(paper);
+            if(interfaceStyle()==NavigationChrome.GLASS&&customBackground==null&&b.width()>0){
+                if(gradient==null||gw!=b.width()||gh!=b.height()){
+                    gw=b.width();gh=b.height();
+                    gradient=new LinearGradient(0,gh*.68f,gw,gh,
+                        dark?new int[]{paper,0xff17212c,0xff20212c,0xff18282a}:new int[]{paper,0xffedf3fa,0xfff1edf8,0xffeaf5f3},
+                        new float[]{0,.30f,.68f,1},Shader.TileMode.CLAMP);
+                }
+                brush.setShader(gradient);
+            }
             c.drawRect(b,brush);brush.setShader(null);
             Bitmap image=blurredBackground!=null?blurredBackground:customBackground;
             if(image!=null&&!image.isRecycled()){
@@ -577,7 +1152,7 @@ public final class MainActivity extends AppCompatActivity {
     };}
     private void updatePalette(){
         int seed=0xff0864dc;
-        if(Build.VERSION.SDK_INT>=31){int id=getResources().getIdentifier("system_accent1_600","color","android");if(id!=0)seed=getColor(id);}
+        if(Build.VERSION.SDK_INT>=31)seed=getColor(android.R.color.system_accent1_600);
         palette=prefs.getBoolean("wallpaper_monet",false)?WallpaperAppearance.from(customBackground,seed):WallpaperAppearance.blue();
         dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
         ink=dark?0xffeef1f6:0xff171b24;muted=dark?0xffaeb6c5:0xff5f6775;
@@ -586,7 +1161,7 @@ public final class MainActivity extends AppCompatActivity {
         themeNavigation();
     }
     private void scheduleBlur(){
-        final int generation=++blurGeneration,level=prefs.getInt("background_blur",0);
+        final int generation=++blurGeneration,level=prefs.getInt("background_blur",customBackground==null?0:25);
         final Bitmap input=customBackground;
         if(blurJob!=null)blurJob.cancel(true);
         if(input==null||level<=0){blurredBackground=null;repaintBackground();return;}
@@ -600,27 +1175,24 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
     private void repaintBackground(){
-        if(root!=null)root.setBackground(backgroundDrawable());
-        if(body!=null)body.setBackground(backgroundDrawable());
+        if(backdropHost!=null)backdropHost.setBackground(backgroundDrawable());
         if(backgroundPreview!=null)backgroundPreview.setBackground(backgroundDrawable());
         if(navigation!=null)navigation.refresh();
     }
     private void addBackgroundSettings(LinearLayout content){
         LinearLayout appearance=card();content.addView(appearance);appearance.addView(text("个性化",20,ink,true));gap(appearance,8);
+        menuRow(appearance,"昵称",nickname().isEmpty()?"未设置":nickname(),this::editNickname);divider(appearance);
+        menuRow(appearance,"欢迎引导","重新查看模型与背景设置",()->{prefs.edit().putBoolean("welcome_completed",false).remove("welcome_intro_seen").apply();setWelcomeStep(0);});divider(appearance);gap(appearance,12);
         appearance.addView(text("界面风格",15,ink,true));gap(appearance,8);
-        Switch floating=toggle("悬浮底部导航（Material）",prefs.getBoolean("navigation_floating",false));
-        Switch reduce=toggle("降低透明度",prefs.getBoolean("glass_reduce_transparency",false));
+        SwitchCompat reduce=toggle("降低透明度",prefs.getBoolean("glass_reduce_transparency",false));
         choices(appearance,new String[]{"Material","iOS 液态玻璃"},interfaceStyle(),780,style->{
             prefs.edit().putInt("interface_style",style).apply();
-            floating.setVisibility(style==NavigationChrome.MATERIAL?View.VISIBLE:View.GONE);
             reduce.setVisibility(style==NavigationChrome.GLASS?View.VISIBLE:View.GONE);
-            themeNavigation();
+            showSettingsDetail(SET_APPEARANCE);
         });
-        appearance.addView(floating);appearance.addView(reduce);
-        floating.setVisibility(interfaceStyle()==NavigationChrome.MATERIAL?View.VISIBLE:View.GONE);
+        appearance.addView(reduce);
         reduce.setVisibility(interfaceStyle()==NavigationChrome.GLASS?View.VISIBLE:View.GONE);
-        floating.setOnCheckedChangeListener((b,checked)->{prefs.edit().putBoolean("navigation_floating",checked).apply();themeNavigation();});
-        reduce.setOnCheckedChangeListener((b,checked)->{prefs.edit().putBoolean("glass_reduce_transparency",checked).apply();themeNavigation();});
+        reduce.setOnCheckedChangeListener((b,checked)->{prefs.edit().putBoolean("glass_reduce_transparency",checked).apply();showSettingsDetail(SET_APPEARANCE);});
         gap(appearance,8);divider(appearance);gap(appearance,12);
         appearance.addView(text("应用背景",15,ink,true));gap(appearance,8);
         FrameLayout preview=new FrameLayout(this);backgroundPreview=preview;preview.setBackground(backgroundDrawable());preview.setMinimumHeight(dp(108));
@@ -632,24 +1204,24 @@ public final class MainActivity extends AppCompatActivity {
         TextView strength=text("图片显示强度 · "+prefs.getInt("background_strength",65)+"%",13,muted,false);appearance.addView(strength);
         SeekBar intensity=new SeekBar(this);intensity.setMax(100);intensity.setProgress(prefs.getInt("background_strength",65));intensity.setEnabled(customBackground!=null);appearance.addView(intensity);
         intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_strength",value).apply();strength.setText("图片显示强度 · "+value+"%");preview.invalidate();repaintBackground();}}
+            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_strength",value).apply();strength.setText(getString(R.string.wallpaper_strength,value));preview.invalidate();repaintBackground();}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}
         });
         TextView opacity=text("界面卡片不透明度 · "+prefs.getInt("card_opacity",92)+"%",13,muted,false);appearance.addView(opacity);
         SeekBar opacityBar=new SeekBar(this);opacityBar.setMax(100);opacityBar.setProgress(prefs.getInt("card_opacity",92));appearance.addView(opacityBar);
         opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("card_opacity",value).apply();opacity.setText("界面卡片不透明度 · "+value+"%");refreshCards(body);if(navigation!=null)navigation.refresh();}}
+            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("card_opacity",value).apply();opacity.setText(getString(R.string.card_opacity,value));refreshCards(body);if(navigation!=null)navigation.refresh();}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}
         });
-        TextView blurLabel=text("壁纸高斯模糊 · "+prefs.getInt("background_blur",0)+"%",13,muted,false);appearance.addView(blurLabel);
-        SeekBar blur=new SeekBar(this);blur.setMax(100);blur.setProgress(prefs.getInt("background_blur",0));appearance.addView(blur);
+        TextView blurLabel=text("壁纸高斯模糊 · "+prefs.getInt("background_blur",customBackground==null?0:25)+"%",13,muted,false);appearance.addView(blurLabel);
+        SeekBar blur=new SeekBar(this);blur.setMax(100);blur.setProgress(prefs.getInt("background_blur",customBackground==null?0:25));appearance.addView(blur);
         blur.setEnabled(customBackground!=null);blur.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_blur",value).apply();blurLabel.setText("壁纸高斯模糊 · "+value+"%");}}
+            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_blur",value).apply();blurLabel.setText(getString(R.string.wallpaper_blur,value));}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){scheduleBlur();}
         });
-        Switch monet=toggle("壁纸主题取色（莫奈风格）",prefs.getBoolean("wallpaper_monet",false));appearance.addView(monet);
+        SwitchCompat monet=toggle("壁纸主题取色（莫奈风格）",prefs.getBoolean("wallpaper_monet",false));appearance.addView(monet);
         monet.setOnCheckedChangeListener((b,checked)->{prefs.edit().putBoolean("wallpaper_monet",checked).apply();updatePalette();showSettingsDetail(SET_APPEARANCE);});
-        appearance.addView(text("启用后，按钮、底栏选中项和界面配色随壁纸变化；未导入图片时使用系统主题色。",12,muted,false));
+        appearance.addView(text("启用后，按钮、导航选中项和界面配色随壁纸变化；未导入图片时使用系统主题色。",12,muted,false));
         Button reset=button("恢复默认背景",false);appearance.addView(reset);reset.setEnabled(customBackground!=null&&!importingBackground);
         reset.setOnClickListener(v->{if(importingBackground)return;if(backgroundFile().exists()&&!backgroundFile().delete()){Toast.makeText(this,"未能移除图片",Toast.LENGTH_SHORT).show();return;}customBackground=null;blurredBackground=null;prefs.edit().putInt("background_blur",0).putInt("background_strength",65).putInt("card_opacity",92).putBoolean("wallpaper_monet",false).apply();updatePalette();scheduleBlur();showSettingsDetail(SET_APPEARANCE);});
         appearance.addView(text("图片仅保存在本机应用目录，不会随 API 请求上传。",12,muted,false));
@@ -661,30 +1233,21 @@ public final class MainActivity extends AppCompatActivity {
         return "local-model.task";
     }
     private void importBackground(Uri uri){
-        if(importingBackground)return;importingBackground=true;
+        if(importingBackground)return;importingBackground=true;if(currentPage==WELCOME)showWelcome();
         new Thread(()->{
             File temp=new File(getFilesDir(),"background.partial");Bitmap image=null;
             try{
-                if(Build.VERSION.SDK_INT>=28){
-                    image=ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,src)->{
-                        decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                        int w=info.getSize().getWidth(),h=info.getSize().getHeight();float factor=Math.min(1f,1600f/Math.max(w,h));
-                        decoder.setTargetSize(Math.max(1,Math.round(w*factor)),Math.max(1,Math.round(h*factor)));
-                    });
-                }else{
-                    BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
-                    try(InputStream input=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(input,null,options);}
-                    if(options.outWidth<1||options.outHeight<1)throw new IOException("无法解码图片");
-                    int sample=1;while(Math.max(options.outWidth,options.outHeight)/sample>1600)sample*=2;
-                    options.inJustDecodeBounds=false;options.inSampleSize=sample;
-                    try(InputStream input=getContentResolver().openInputStream(uri)){image=BitmapFactory.decodeStream(input,null,options);}
-                }
+                image=ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,src)->{
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int w=info.getSize().getWidth(),h=info.getSize().getHeight();float factor=Math.min(1f,1600f/Math.max(w,h));
+                    decoder.setTargetSize(Math.max(1,Math.round(w*factor)),Math.max(1,Math.round(h*factor)));
+                });
                 if(image==null)throw new IOException("图片无法解码");
                 try(OutputStream out=new FileOutputStream(temp)){if(!image.compress(Bitmap.CompressFormat.JPEG,90,out))throw new IOException("保存失败");}
                 if(!temp.renameTo(backgroundFile()))throw new IOException("保存失败");
                 final Bitmap result=image;
-                ui.post(()->{importingBackground=false;customBackground=result;blurredBackground=null;if(!isDestroyed()){updatePalette();showPage(currentPage);scheduleBlur();}});
-            }catch(Exception|OutOfMemoryError e){temp.delete();if(image!=null)image.recycle();ui.post(()->{importingBackground=false;Toast.makeText(this,"图片导入失败，请尝试其他图片",Toast.LENGTH_LONG).show();});}
+                ui.post(()->{importingBackground=false;if(customBackground==null)prefs.edit().putInt("background_blur",25).apply();customBackground=result;blurredBackground=null;if(!isDestroyed()){updatePalette();showPage(currentPage);scheduleBlur();}});
+            }catch(Exception|OutOfMemoryError e){temp.delete();if(image!=null)image.recycle();ui.post(()->{importingBackground=false;Toast.makeText(this,"图片导入失败，请尝试其他图片",Toast.LENGTH_LONG).show();if(!isDestroyed()&&currentPage==WELCOME)showWelcome();});}
         },"background-import").start();
     }
     private final class PositionPreview extends View {
@@ -729,7 +1292,7 @@ public final class MainActivity extends AppCompatActivity {
         public boolean performClick(){super.performClick();return true;}
     }
     private void addAiSettings(LinearLayout content){
-        LinearLayout ai=card();modelSettingsAnchor=ai;content.addView(ai);ai.addView(text("本地模型管理",18,ink,true));gap(ai,8);
+        LinearLayout ai=card();modelSettingsAnchor=ai;content.addView(ai);ai.addView(text("导入的本地模型",18,ink,true));gap(ai,8);
         LinearLayout local=column();ai.addView(local);
         detail(local,"兼容格式与说明","MediaPipe .task · 不支持 GGUF","可导入并保存多个兼容 MediaPipe 的 .task 模型。在翻译页切换。推荐 Gemma3-1B-IT Q4 block128 ekv1280（约 689 MB）；下载后导入并测试。模型的许可证、使用条件和兼容性请以发布页为准。");
         divider(local);
@@ -760,7 +1323,7 @@ public final class MainActivity extends AppCompatActivity {
         Button testLocal=button("测试本地模型",false);local.addView(testLocal);TextView localResult=text("",13,muted,false);local.addView(localResult);
         testLocal.setOnClickListener(v->{if(locked()){localResult.setText("请先停止翻译和导入");return;}if(!LocalModelTranslator.ready(this)){localResult.setText("请先导入模型");return;}testingLocal=true;testLocal.setEnabled(false);localResult.setText("正在端侧推理…");
             LocalModelTranslator probe=new LocalModelTranslator(getApplicationContext(),ui);long t=android.os.SystemClock.elapsedRealtime();
-            probe.translate("Hello, how are you?","英语",TargetLanguage.selected(prefs),new AiTranslator.Callback(){public void success(String value){testingLocal=false;testLocal.setEnabled(true);localResult.setText("成功 · "+(android.os.SystemClock.elapsedRealtime()-t)+" ms\n"+value);probe.close();}public void failure(Exception error){testingLocal=false;testLocal.setEnabled(true);localResult.setText(error.getMessage());probe.close();}});
+            probe.translate("Hello, how are you?","英语",TargetLanguage.selected(prefs),new AiTranslator.Callback(){public void success(String value){testingLocal=false;testLocal.setEnabled(true);localResult.setText(getString(R.string.local_test_success,android.os.SystemClock.elapsedRealtime()-t,value));probe.close();}public void failure(Exception error){testingLocal=false;testLocal.setEnabled(true);localResult.setText(error.getMessage());probe.close();}});
         });
         importFile.setOnClickListener(v->{if(locked()){Toast.makeText(this,"请先停止翻译",Toast.LENGTH_SHORT).show();return;}new AlertDialog.Builder(this).setTitle("导入本地模型？")
             .setMessage("本地生成式翻译会增加 CPU/GPU 和内存负载，大模型可能显著增加耗电、发热和存储占用。较长时间翻译时建议优先使用 Google ML Kit，或者降低扫描频率。导入后可随时切回其他引擎。")
@@ -773,7 +1336,6 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void apiPage(){
         LinearLayout content=shell("第三方 API",3);
-        Button back=button("‹  返回设置",false);content.addView(back);back.setOnClickListener(v->showSettings());gap(content,12);
         if(locked()){content.addView(text("请先停止翻译或等待任务完成",16,ink,false));return;}
         for(int n=0;n<providerNames.length;n++){
             final int i=n;
@@ -787,7 +1349,6 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void editApi(int i){
         LinearLayout content=shell(providerNames[i],4);
-        Button cancel=button("‹  放弃修改并返回",false);content.addView(cancel);cancel.setOnClickListener(v->apiPage());gap(content,12);
         LinearLayout api=card();content.addView(api);
         String stored=profile(i,"key",""),old=ApiKeys.read(stored),url=profile(i,"endpoint",providerEndpoints[i]);
         EditText endpoint=apiField(api,"API 地址","ai_endpoint","https://api.openai.com/v1/chat/completions",false);
@@ -821,12 +1382,12 @@ public final class MainActivity extends AppCompatActivity {
         }
         api.addView(text("模型名称为示例，可自行修改。默认不请求思考，不提供联网工具；服务商实际支持的思考参数各不相同。",12,muted,false));
         Button test=button("测试 API 服务",false);api.addView(test);TextView result=text("",13,muted,false);api.addView(result);
-        test.setOnClickListener(v->{if(testing)return;String testKey=key.getText().toString().trim();final String dest=endpoint.getText().toString().trim(),modelName=model.getText().toString().trim();final String token=testKey.isEmpty()&&dest.equals(url)?old:testKey;if(token.isEmpty()||modelName.isEmpty()){result.setText("请填写 Key 和模型");return;}try{AiTranslator.completionUrl(dest);}catch(Exception e){result.setText("请填写有效的 HTTPS API 地址");return;}
+        test.setOnClickListener(v->{if(testing)return;String testKey=key.getText().toString().trim();final String dest=endpoint.getText().toString().trim(),modelName=model.getText().toString().trim();final String token=testKey.isEmpty()&&dest.equals(url)?old:testKey;if(token.isEmpty()||modelName.isEmpty()){result.setText(getString(R.string.api_test_missing));return;}try{AiTranslator.completionUrl(dest);}catch(Exception e){result.setText(getString(R.string.api_test_endpoint));return;}
             secureDialog().setTitle("测试 API？").setMessage("仅发送固定测试句子 Hello, how are you?，不读取屏幕。服务商可能计费。").setNegativeButton("取消",null).setPositiveButton("测试",(d,w)->{
                 testing=true;test.setEnabled(false);long begin=android.os.SystemClock.elapsedRealtime();result.setText("正在测试…");AiTranslator client=new AiTranslator(ui);
                 client.translate("Hello, how are you?","英语",dest,token,modelName,false,false,TargetLanguage.selected(prefs),new AiTranslator.Callback(){
-                    public void success(String value){testing=false;test.setEnabled(true);result.setText("成功 · "+(android.os.SystemClock.elapsedRealtime()-begin)+" ms\n译文："+value);client.close();}
-                    public void failure(Exception error){testing=false;test.setEnabled(true);result.setText("失败："+error.getMessage());client.close();}
+                    public void success(String value){testing=false;test.setEnabled(true);result.setText(getString(R.string.api_test_success,android.os.SystemClock.elapsedRealtime()-begin,value));client.close();}
+                    public void failure(Exception error){testing=false;test.setEnabled(true);result.setText(getString(R.string.api_test_failure,error.getMessage()));client.close();}
                 });
             }).show();});
     }
@@ -839,13 +1400,15 @@ public final class MainActivity extends AppCompatActivity {
         host.addView(field,new LinearLayout.LayoutParams(-1,dp(48)));gap(host,12);
         return field;
     }
-    @Override public void onBackPressed(){if(currentPage==API_EDIT)apiPage();else if(currentPage==API_LIST||currentPage==ABOUT||currentPage>=SET_LANGUAGE)showSettings();else if(currentPage!=HOME)showHome();else super.onBackPressed();}
+    private void navigateBack(){if(currentPage==API_EDIT)apiPage();else if(currentPage>SETTINGS&&currentPage!=WELCOME)showPage(detailReturnPage);else if(currentPage!=HOME)showHome();}
+    @Override public void onBackPressed(){if(currentPage==WELCOME){if(importingBackground)return;if(welcomeStep>0)setWelcomeStep(welcomeStep-1);else super.onBackPressed();return;}if(optionLayer!=null||optionWaiting){closeOptions(true,null);return;}if(drawerLayer!=null){closeDrawer(null);return;}if(currentPage!=HOME)navigateBack();else super.onBackPressed();}
+
     private RadioGroup addOptions(LinearLayout host, String key, String[] options, int defaultIndex) {
         RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.VERTICAL);
         int ind = Math.max(0,Math.min(options.length-1,prefs.getInt(key, defaultIndex)));
         for (int i = 0; i < options.length; i++) {
-            RadioButton rb = new RadioButton(this);
+            RadioButton rb = new PressFeedback.AnimatedRadioButton(this);
             rb.setId(View.generateViewId());
             rb.setText(options[i]);
             styleChoice(rb,false);RadioGroup.LayoutParams row=new RadioGroup.LayoutParams(-1,-2);row.topMargin=dp(8);group.addView(rb,row);
@@ -879,7 +1442,7 @@ public final class MainActivity extends AppCompatActivity {
             openOverlay();
             return;
         }
-        if (voice && Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (voice && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
             return;
         }
@@ -1001,11 +1564,10 @@ public final class MainActivity extends AppCompatActivity {
     private void refreshState() {
         boolean running=CaptureService.running;if(running){starting=false;idleStatus="";}
         boolean busy=locked();
-        if(homeSummary!=null)setText(homeSummary,SourceLanguage.selected(prefs).nameChinese+" → "+TargetLanguage.selected(prefs).label+" · "+engineName());
+        if(homeSummary!=null)setText(homeSummary,getString(R.string.home_screen_languages,SourceLanguage.selected(prefs).nameChinese,TargetLanguage.selected(prefs).label,engineName()));
         if(screenResult!=null)setText(screenResult,currentPage==HOME?(CaptureService.latestTranslation.isEmpty()?"":CaptureService.latestTranslation):(CaptureService.latestScreenTranslation.isEmpty()?"等待屏幕译文":CaptureService.latestScreenTranslation));
         if(voiceResult!=null)setText(voiceResult,CaptureService.latestVoiceTranslation.isEmpty()?"等待语音译文":CaptureService.latestVoiceTranslation);
-        if(start!=null)start.setEnabled(!busy);
-        if(stop!=null)stop.setEnabled(running||starting);
+        if(start!=null){boolean canStop=running||starting;setText(start,canStop?"停止翻译":"开始翻译");start.setEnabled(canStop||!busy);}
         if(screenMode!=null)screenMode.setEnabled(!busy);
         if(voiceMode!=null)voiceMode.setEnabled(!busy&&SourceLanguage.selected(prefs).supportsVoice());
         if(engineGroup!=null)for(int i=0;i<engineGroup.getChildCount();i++)engineGroup.getChildAt(i).setEnabled(!busy);
@@ -1019,11 +1581,13 @@ public final class MainActivity extends AppCompatActivity {
         else setText(status,idleStatus.isEmpty()?CaptureService.status:idleStatus);
     }
     @Override protected void onResume() {
-        super.onResume(); ownUiVisible=true; resumed = true; ui.removeCallbacks(refresh); ui.post(refresh);
+        super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; ui.removeCallbacks(refresh); ui.post(refresh);
     }
-    @Override protected void onPause() { ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onPause() { if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
     @Override protected void onDestroy() {
+        if(pageTransition!=null)pageTransition.finish();
         ui.removeCallbacks(refresh);++blurGeneration;if(blurJob!=null)blurJob.cancel(true);wallpaperWorker.shutdownNow();
+        detachHomeOverlay();closeManualEngines();
         if (prepareTranslator != null) prepareTranslator.close();
         if(manualTranslator!=null){manualTranslator.close();manualTranslator=null;}
         super.onDestroy();
@@ -1031,7 +1595,7 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
     private android.graphics.drawable.Drawable cardBackground(){
         int alpha=customBackground==null?255:Math.round(Math.max(0,Math.min(100,prefs.getInt("card_opacity",92)))*2.55f);
-        return outline((alpha<<24)|(cardColor&0xffffff),16,0);
+        return outline((alpha<<24)|(cardColor&0xffffff),20,0);
     }
     private LinearLayout card() {
         LinearLayout l=column();l.setPadding(dp(16),dp(16),dp(16),dp(16));l.setTag("wallpaper-card");l.setBackground(cardBackground());return l;
@@ -1044,23 +1608,24 @@ public final class MainActivity extends AppCompatActivity {
         ColorStateList colors=ColorStateList.valueOf(green);
         if(v instanceof RadioButton&&((RadioButton)v).getButtonDrawable()!=null)((RadioButton)v).setButtonTintList(colors);
         if(v instanceof SeekBar){((SeekBar)v).setThumbTintList(colors);((SeekBar)v).setProgressTintList(colors);}
-        if(v instanceof Switch){Switch sw=(Switch)v;sw.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{green,0xfff5f5f5}));sw.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{(green&0xffffff)|0x70000000,0xffb9c0c9}));}
+        if(v instanceof SwitchCompat){SwitchCompat sw=(SwitchCompat)v;sw.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{green,0xfff5f5f5}));sw.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{(green&0xffffff)|0x70000000,0xffb9c0c9}));}
         if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)applyControlTheme(g.getChildAt(i));}
     }
     private TextView text(String value,int size,int color,boolean bold){
         TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(color);
         if(bold)v.setTypeface(Typeface.DEFAULT,Typeface.BOLD);v.setLineSpacing(dp(2),1f);return v;
     }
-    private Switch toggle(String name,boolean checked){
-        Switch s=new Switch(this);s.setText(name);s.setTextColor(ink);s.setTextSize(18);s.setTypeface(Typeface.DEFAULT,Typeface.BOLD);s.setMinHeight(dp(48));s.setChecked(checked);return s;
+    private SwitchCompat toggle(String name,boolean checked){
+        SwitchCompat s=new SwitchCompat(this);s.setText(name);s.setTextColor(ink);s.setTextSize(18);s.setTypeface(Typeface.DEFAULT,Typeface.BOLD);s.setMinHeight(dp(48));s.setChecked(checked);return s;
     }
     private Button button(String label,boolean primary){
-        Button b=new Button(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
+        Button b=new PressFeedback.AnimatedButton(this);b.setText(label);b.setTextSize(14);b.setAllCaps(false);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
         b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{muted,primary?primaryInk:ink}));
         b.setPadding(dp(12),dp(8),dp(12),dp(8));b.setStateListAnimator(null);
         android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
-        states.addState(new int[]{-android.R.attr.state_enabled},outline(colorMix(cardColor,muted,.13f),12,0));
-        states.addState(new int[]{},outline(primary?green:soft,12,0));
+        int radius=14;
+        states.addState(new int[]{-android.R.attr.state_enabled},outline(colorMix(cardColor,muted,.13f),radius,0));
+        states.addState(new int[]{},outline(primary?green:soft,radius,0));
         b.setBackgroundTintList(null);b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22777777),states,null));return b;
     }
     private GradientDrawable outline(int fill,int radius,int border){

@@ -1,3 +1,18 @@
 <resources>
     <string name="app_name">MuYi</string>
+    <string name="home_screen_languages">屏幕翻译：%1$s → %2$s · %3$s</string>
+    <string name="speech_download_error">下载失败：%1$s，请重试</string>
+    <string name="checking_github">正在查询 GitHub…</string>
+    <string name="wallpaper_strength">图片显示强度 · %1$d%%</string>
+    <string name="card_opacity">界面卡片不透明度 · %1$d%%</string>
+    <string name="wallpaper_blur">壁纸高斯模糊 · %1$d%%</string>
+    <string name="local_test_success">成功 · %1$d ms\n%2$s</string>
+    <string name="api_test_missing">请填写 Key 和模型</string>
+    <string name="api_test_endpoint">请填写有效的 HTTPS API 地址</string>
+    <string name="api_test_success">成功 · %1$d ms\n译文：%2$s</string>
+    <string name="api_test_failure">失败：%1$s</string>
+    <string name="history_missing">请到项目仓库查看更新记录</string>
+    <string name="previous_versions">历史版本（%1$d）</string>
+    <string name="expand_state">%1$s，展开</string>
+    <string name="collapse_state">%1$s，折叠</string>
 </resources>

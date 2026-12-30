@@ -1,0 +1,20 @@
+package com.mark.screenlingo;
+import java.nio.file.Files;
+public class TranslationHistorySmoke {
+    static void check(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args)throws Exception{
+        var dir=Files.createTempDirectory("muyi-history");var file=dir.resolve("h").toFile();
+        var h=TranslationHistory.load(file);check(h.sessions.isEmpty());
+        h.append("hello","你好");String first=h.active;
+        h.append("world","世界");check(h.sessions.size()==1&&h.current().title.equals("你好")&&h.current().rows.size()==2);
+        h.fresh();h.append("hi","第二次");String second=h.active;check(h.sessions.get(0).id.equals(second));
+        h.open(first);h.append("again","再次");check(h.sessions.get(0).id.equals(first)&&h.current().title.equals("你好"));
+        h.save(file);h=TranslationHistory.load(file);check(h.active.equals(first)&&h.current().rows.size()==3&&h.sessions.size()==2);
+        h.delete(first);check(h.current()==null&&h.sessions.size()==1);h.save(file);check(TranslationHistory.load(file).sessions.size()==1);
+        for(int i=0;i<65;i++){h.fresh();h.append("test","测试");}check(h.sessions.size()==60);
+        for(int i=0;i<35;i++)h.append("original","翻译");check(h.current().rows.size()==30);
+        check(TranslationHistory.title("😀".repeat(33)).codePointCount(0,TranslationHistory.title("😀".repeat(33)).length())==33);
+        h.save(file);check(TranslationHistory.load(file).sessions.size()==60);
+        Files.delete(file.toPath());Files.delete(dir);System.out.println("PASS history persistence, ordering, title, deletion, bounds and Unicode");
+    }
+}

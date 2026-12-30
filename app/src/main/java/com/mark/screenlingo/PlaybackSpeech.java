@@ -3,7 +3,6 @@ package com.mark.screenlingo;
 import android.content.Context;
 import android.media.*;
 import android.media.projection.MediaProjection;
-import android.os.Build;
 import org.vosk.Model;
 import org.vosk.Recognizer;
 import org.json.JSONObject;
@@ -89,7 +88,6 @@ final class PlaybackSpeech implements AutoCloseable {
         if(!file.delete())throw new IOException("无法清理不完整的模型");
     }
     void start(Context context, MediaProjection projection, SourceLanguage language, Consumer<String> result, Consumer<String> error) {
-        if (Build.VERSION.SDK_INT<29) { error.accept("系统音频要求 Android 10+"); return; }
         if (!ready(context,language)) { error.accept("请先在设置下载"+language.nameChinese+"语音模型"); return; }
         final File path=modelDir(context,language);
         thread=new Thread(() -> {
