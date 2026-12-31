@@ -1,27 +1,6 @@
-# MuYi 2.0.1 · 交互修订
-- 移除首页选项中低频繁简交换快捷键，保留原文和译文独立选择。
-- 原有 LiquidGlassTabBar 保留库自身滑动，分段内部标签居中，横向手势不再传递给滚动容器。选中玻璃提高可辨识度；列表切换采用 250ms 淡入及延迟的 220ms 高度过渡，支持快速切换和销毁取消。
-- 恢复 1.4.9.2 的三步欢迎页，移除点阵 shader、开场页和相关生命周期代码。
-- 版本标题不再使用正式版序号。完整 Lint：0 个错误、2 个原有配置警告（targetSdk 35、ARM64）。12 组 JVM 测试和 4 个 Python 结构检查通过；真机玻璃效果仍待确认。
+# MuYi 2.1.1 UI review
 
-## MuYi 2.0.0 · 发布前检查
-- 语言/模型、原文/译文两组使用既有 LiquidGlassTabBar 的真实滑块，独立采样 backdropHost；离开面板关闭动态背景并解除采样引用。Material 和系统禁用动画保留静态选择。
-- 持续使用同一个 SpectralCurtainView，欢迎步骤间保留时间轴。结束时与首页的页面过渡同步淡出，退出或暂停时解除引用。
-- 折射边缘 20dp、位移 8dp（按压最多 9dp），平方衰减使采样法线方向单调；保留较亮侧边和低亮中心点阵。
-- 修复欢迎步骤强制黑底时的字体对比与壁纸预览取色，修复欢迎流程对已经选中的繁简转换或非 Google 引擎语言的无意覆盖。
-- 缓存输入框光晕绘制边界，避免每帧分配 RectF；移除两个未使用资源，明确仅代码构建的控件及手势无障碍替代入口，改用 RequiresApi 标注。完整 Lint：0 错误，2 项配置警告（targetSdk 35、ARM64 专用包）。保留旧签名。
-- CI 构建产物名称改为随 Git 提交变化。正式发行前仍需 Android 16 真机检查拖动、键盘、模型下载、屏幕共享与接口测试；编译签名不等于真机端到端验证。
-
-## MuYi 1.4.9.3 · 光谱点阵帷幕
-- 新增独立欢迎开场，Android 13+ 使用单次 AGSL GPU 绘制点阵与按钮折射；关闭动画后使用静态构图。保留旧三步引导，不强制已完成用户重做。
-- 首页原文语言入口透明且只显示语言名称，弹窗内切换语言与模型。
-- 首次启动帷幕 1200ms，触摸范围局部位移与增亮，离开后阻尼回弹；实际 GPU 效果需真机确认。
-
-## MuYi 1.4.9.2 · 欢迎引导与模型管理
-- 首次进入三步：必填昵称、选择需要的 Google 离线翻译语言、选择默认或本地图片背景。支持上一步；未完成步骤持久化；已完成旧引导的用户可在个性化重新打开。
-- 使用 ML Kit RemoteModelManager 实际读取已下载语言包。英语内置，英语→中文需要中文包，日语/德语→中文还需对应原文包。模型下载时显示不定长动画与已完成/所需语言包数，不伪造字节百分比；同时显示可用/不可用。
-- 首页仅在当前引擎可用时允许发送。离线模型必须显式下载，手动翻译不再隐式下载；缺少模型的选择项只前往管理，不将其设为选中。繁简转换使用本地 ICU，无需 Google 包。
-- Google 离线包和导入的 MediaPipe 本地模型分别在设置中独立分组，系统语音依旧在原有系统音频识别设置。旧版屏幕翻译的模型准备逻辑未修改。
-- 首页右上圆形加号新建翻译会话，历史侧栏删除原新建按钮。输入框沿用液态玻璃，将语言及模型两个触发区放入一个圆角胶囊，分别打开旧有选择面板。
-- 设置子页左上返回箭头按原页面返回，去掉内容区重复返回按钮；API 编辑返回服务商列表。昵称修改对话框使用 28dp 圆角。
-- 下载、选择壁纸、键盘、玻璃及返回交互尚未在 Android 真机运行；代码检查、纯 Java 测试、发布版编译和签名用于交付验证。
+- Home uses the original single composer, animated waiting indicator, existing liquid glass controls and sidebar. Bottom navigation objects are no longer created.
+- Translation page adds a mode selector and optional audio-source control; settings use existing grouped patterns. TTS adds a small speaker action to source and result rows.
+- The system Back gesture and upper-left Back button share an immediate-parent navigation path.
+- Existing glass implementation and wallpaper rendering are retained; real-device visual, accessibility and animation checks remain required.

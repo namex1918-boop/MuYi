@@ -38,21 +38,22 @@ import com.google.mlkit.nl.translate.*;
 
 public final class MainActivity extends AppCompatActivity {
     static final String PREFS = "settings";
-    static final int OVERLAY = 10, PROJECTION = 11, NOTIFY = 12, AUDIO = 13, IMPORT_MODEL = 14, IMPORT_BACKGROUND = 15;
-    private static final int HOME=0, TRANSLATE=1, SETTINGS=2, API_LIST=3, API_EDIT=4, ABOUT=5, SET_LANGUAGE=6, SET_APPEARANCE=7, SET_SUBTITLE=8, SET_MODELS=9, SET_AUDIO=10, SET_PRIVACY=11, WELCOME=12;
+    static final int OVERLAY = 10, PROJECTION = 11, NOTIFY = 12, AUDIO = 13, IMPORT_MODEL = 14, IMPORT_BACKGROUND = 15, EXPORT_LOG=16;
+    private static final int HOME=0, TRANSLATE=1, SETTINGS=2, API_LIST=3, API_EDIT=4, ABOUT=5, SET_LANGUAGE=6, SET_APPEARANCE=7, SET_SUBTITLE=8, SET_MODELS=9, SET_AUDIO=10, SET_PRIVACY=11, WELCOME=12, LOCAL_CHAT=13, DIAGNOSTICS=14, SET_TTS=15;
     static volatile boolean ownUiVisible;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, homeSummary, screenResult, voiceResult, engineSummary;
     private LinearLayout page, body;
     private FrameLayout root,backdropHost,contentHost;
     private View modelSettingsAnchor, speechSettingsAnchor;
-    private NavigationChrome navigation;
     private PageTransition pageTransition;
     private boolean dark;
     private LinearLayout shellColumn;
     private Button sourceButton,targetButton;
     private ScrollView scroll;
     private int currentPage=HOME, detailReturnPage=SETTINGS;
+    private final java.util.ArrayDeque<Integer> backPages=new java.util.ArrayDeque<>();
+    private boolean poppingPage;
     private int welcomeStep=0,modelDownload=-1,modelQueryGeneration=0;
     private boolean modelInventoryKnown,modelQueryInFlight;
     private final java.util.Set<String> installedPacks=new java.util.HashSet<>();
@@ -65,7 +66,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean importing, downloadingSpeech, testing, testingLocal, importingBackground, starting;
     private Button start;
     private SwitchCompat screenMode, voiceMode;
-    private RadioGroup engineGroup, languageGroup, targetGroup, manualSourceGroup,manualTargetGroup;
+    private RadioGroup engineGroup, languageGroup, targetGroup, manualSourceGroup,manualTargetGroup,modeGroup,audioSourceGroup;
     private EditText manualInput;
     private ImageButton manualButton;
     private Translator manualTranslator;
@@ -85,7 +86,13 @@ public final class MainActivity extends AppCompatActivity {
     private FrameLayout homeOverlay,drawerLayer;
     private FrameLayout drawerSurface;
     private com.example.liquidglass.LiquidGlassView drawerGlass;
-    private LinearLayout composerInputRow,composerActions;
+    private final FiveTapGate chatTaps = new FiveTapGate();
+    private final Rect titleArea = new Rect();
+    private TextView homeTitle;
+    private ChatPage chatPage;
+    private OfflineSpeech tts;
+    private OfflineSpeech speech(){if(tts==null)tts=new OfflineSpeech(this);return tts;}
+    private boolean localAvailable, apiAvailable;
     
     private boolean drawerClosing;
     private LinearLayout chatStream;
@@ -105,6 +112,7 @@ public final class MainActivity extends AppCompatActivity {
     private androidx.core.graphics.Insets homeSafe=androidx.core.graphics.Insets.NONE,homeIme=androidx.core.graphics.Insets.NONE;
     private final java.util.ArrayList<String[]> conversation=new java.util.ArrayList<>();
     private String pendingOriginal="";
+    private int pendingSource=-1,pendingTarget=-1;
     private LocalModelTranslator manualLocal;
     private AiTranslator manualAi;
     private boolean checkingUpdate;
@@ -121,6 +129,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Diagnostics.install(this);Diagnostics.record(this,"APP_START");
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
@@ -130,7 +139,7 @@ public final class MainActivity extends AppCompatActivity {
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         welcomeStep=Math.max(0,Math.min(2,prefs.getInt("welcome_step",0)));
-        if(state!=null)detailReturnPage=Math.max(HOME,Math.min(SETTINGS,state.getInt("detail_return",SETTINGS)));
+        if(state!=null){detailReturnPage=Math.max(HOME,Math.min(SETTINGS,state.getInt("detail_return",SETTINGS)));int[] stack=state.getIntArray("back_pages");if(stack!=null)for(int p:stack)if(p>=HOME&&p<=SET_TTS&&p!=LOCAL_CHAT&&p!=WELCOME)backPages.addLast(p);}
         if(prefs.contains("glass_debug_blur")||prefs.contains("glass_debug_refraction")||prefs.contains("glass_debug_tint"))
             prefs.edit().remove("glass_debug_blur").remove("glass_debug_refraction").remove("glass_debug_tint").apply();
         if (!prefs.getBoolean("migrated_v13", false)) prefs.edit().putBoolean("voice_enabled", false).putBoolean("migrated_v13", true).apply();
@@ -149,14 +158,14 @@ public final class MainActivity extends AppCompatActivity {
         if(state!=null){manualDraft=state.getString("draft","");manualResult=state.getString("result","");manualStatus=state.getString("manualStatus","");java.util.ArrayList<String> saved=state.getStringArrayList("conversation");if(saved!=null&&history.sessions.isEmpty()){for(int i=0;i+1<saved.size();i+=2)history.append(saved.get(i),saved.get(i+1));syncConversation();saveHistory();}}
         updatePalette();showPage(!prefs.getBoolean("welcome_completed",false)?WELCOME:(state==null?HOME:state.getInt("page",HOME)));scheduleBlur();
     }
-    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage);state.putInt("detail_return",detailReturnPage);state.putString("active_history",history.active);state.putString("draft",manualBusy?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
+    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage==LOCAL_CHAT?HOME:currentPage);state.putInt("detail_return",detailReturnPage);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
     private File historyFile(){return new File(getFilesDir(),"translation_history.bin");}
     private void syncConversation(){conversation.clear();TranslationHistory.Session current=history.current();if(current!=null)conversation.addAll(current.rows);}
     private void saveHistory(){try{history.save(historyFile());}catch(IOException e){Toast.makeText(this,"历史保存失败，请检查存储空间",Toast.LENGTH_LONG).show();}}
     private boolean historyAvailable(){if(!manualBusy)return true;Toast.makeText(this,"请等待当前翻译完成",Toast.LENGTH_SHORT).show();return false;}
     private void switchSession(String id){if(!historyAvailable())return;history.open(id);syncConversation();manualDraft="";manualStatus="";manualResult="";saveHistory();showHome();}
     private void showPage(int index){
-        if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else showHome();
+        if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else if(index==SET_TTS)showTtsSettings();else if(index==DIAGNOSTICS)showDiagnostics();else showHome();
     }
     private void ensureShell(int index){
         if(root!=null)return;
@@ -167,15 +176,10 @@ public final class MainActivity extends AppCompatActivity {
         shellColumn=column();backdropHost.addView(shellColumn,new FrameLayout.LayoutParams(-1,-1));
         contentHost=new FrameLayout(this);shellColumn.addView(contentHost,new LinearLayout.LayoutParams(-1,0,1));
         pageTransition=new PageTransition(contentHost);
-        navigation=new NavigationChrome(this,root,shellColumn,contentHost,backdropHost,Math.min(index,2),i->{
-            if(currentPage==i)return;
-            ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
-            showPage(i);
-        },this::updatePagePadding);
         ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
             homeSafe=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
             homeIme=insets.getInsets(WindowInsetsCompat.Type.ime());
-            navigation.setInsets(homeSafe,homeIme,insets.isVisible(WindowInsetsCompat.Type.ime()));
+            shellColumn.setPadding(homeSafe.left,homeSafe.top,homeSafe.right,Math.max(homeSafe.bottom,homeIme.bottom));updatePagePadding();
             layoutHomeOverlay();
             return WindowInsetsCompat.CONSUMED;
         });
@@ -190,47 +194,65 @@ public final class MainActivity extends AppCompatActivity {
     }
     private int interfaceStyle(){return prefs.getInt("interface_style",NavigationChrome.GLASS)==NavigationChrome.GLASS?NavigationChrome.GLASS:NavigationChrome.MATERIAL;}
     private void updatePagePadding(){
-        if(page==null||scroll==null||navigation==null)return;
+        if(page==null||scroll==null)return;
         int width=scroll.getWidth();
         int pad=Math.max(dp(16),(width-dp(720))/2);
-        int bottom=dp(16)+navigation.scrollClearance(); if(currentPage==HOME&&homeOverlay!=null){View composer=homeOverlay.findViewWithTag("composer-wrap");bottom+=composer==null?dp(100):Math.max(dp(88),composer.getHeight());}
+        int bottom=dp(16); if((currentPage==HOME||currentPage==LOCAL_CHAT)&&homeOverlay!=null){View composer=homeOverlay.findViewWithTag("composer-wrap");bottom+=composer==null?dp(100):Math.max(dp(88),composer.getHeight());}
         if(page.getPaddingLeft()!=pad||page.getPaddingBottom()!=bottom)page.setPadding(pad,dp(8),pad,bottom);
     }
     private void themeNavigation(){
-        if(navigation==null)return;
-        navigation.apply(interfaceStyle(),prefs.getBoolean("navigation_floating",false),
-            prefs.getBoolean("glass_reduce_transparency",false),dark,cardColor,green,muted,ink);
+        if(root==null)return;
         androidx.core.view.WindowInsetsControllerCompat ctl=WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView());
         ctl.setAppearanceLightStatusBars(!dark);ctl.setAppearanceLightNavigationBars(!dark);
     }
     private LinearLayout shell(String heading,int index){
+        if(tts!=null)tts.stop();
         int previous=currentPage,oldScroll=scroll==null?0:scroll.getScrollY();
-        if(root!=null&&index>SETTINGS&&index!=WELCOME&&index!=API_EDIT&&previous<=SETTINGS&&previous!=index)detailReturnPage=previous;
+        if(root!=null&&!poppingPage&&previous!=index){
+            if(index<=SETTINGS||index==WELCOME)backPages.clear();
+            else if(previous!=WELCOME&&previous!=LOCAL_CHAT&&previous!=DIAGNOSTICS){if(backPages.size()>=12)backPages.removeFirst();backPages.addLast(previous);}
+            if(index>SETTINGS&&previous<=SETTINGS)detailReturnPage=previous;
+        }
         java.util.Arrays.fill(packStatus,null);java.util.Arrays.fill(packButton,null);java.util.Arrays.fill(packProgress,null);packSummary=null;welcomeNext=null;
         boolean oldSensitive=isSensitive(previous),newSensitive=isSensitive(index);
         final int transition=++secureGeneration;
         if(newSensitive||oldSensitive)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         detachHomeOverlay();currentPage=index;backgroundPreview=null;
         status=null;homeSummary=null;screenResult=null;voiceResult=null;engineSummary=null;start=null;
-        screenMode=null;voiceMode=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
+        screenMode=null;voiceMode=null;modeGroup=null;audioSourceGroup=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
         ensureShell(index);
-        navigation.setHomeMode(true);navigation.setSensitive(newSensitive||oldSensitive||((getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0));themeNavigation();backdropHost.setBackground(backgroundDrawable());
+        themeNavigation();backdropHost.setBackground(backgroundDrawable());
         body=column();body.setFocusableInTouchMode(true);body.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         LinearLayout header=column();header.setPadding(dp(76),dp(8),dp(76),dp(8));
-        TextView title=text(index==HOME?"MuYi":heading,index==HOME?18:22,ink,true);title.setGravity(Gravity.CENTER);title.setMinHeight(dp(48));header.addView(title,new LinearLayout.LayoutParams(-1,-2));body.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        TextView title=text(index==HOME?"MuYi":heading,index==HOME?18:22,ink,true);title.setGravity(Gravity.CENTER);title.setMinHeight(dp(48));
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-1,-2);
+        if(index==HOME){
+            homeTitle=title;
+            titleParams.width=dp(104);
+            titleParams.gravity=Gravity.CENTER_HORIZONTAL;
+            title.setContentDescription("MuYi，快速连点五次打开诊断日志");
+            title.setOnClickListener(v->{
+                if(v==homeTitle && chatTaps.tap(android.os.SystemClock.uptimeMillis())) showDiagnostics();
+            });
+            ViewCompat.addAccessibilityAction(title,"打开诊断日志",(view,args)->{
+                if(view!=homeTitle)return false;
+                showDiagnostics();
+                return true;
+            });
+        }
+        header.addView(title,titleParams);body.addView(header,new LinearLayout.LayoutParams(-1,-2));
         scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
-        page=column();page.setPadding(dp(16),dp(8),dp(16),dp(16)+navigation.scrollClearance());
+        page=column();page.setPadding(dp(16),dp(8),dp(16),dp(16));
         scroll.addView(page,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         final ScrollView nextScroll=scroll;final LinearLayout incoming=body,contentPage=page;
-        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(scroll==v)updatePagePadding();navigation.refresh();});
-        scroll.setOnScrollChangeListener((v,x,y,ox,oy)->navigation.refresh());
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(scroll==v)updatePagePadding();});
         int direction=MotionSpec.direction(Math.min(previous,SETTINGS),pageDepth(previous),Math.min(index,SETTINGS),pageDepth(index));
         pageTransition.replace(incoming,previous,index,direction,MotionSpec.preserveOutgoing(oldSensitive,newSensitive));
-        navigation.setSelected(Math.min(index,2));navigation.refresh();if(index!=WELCOME)attachNavigationOverlay();
+        if(index!=WELCOME)attachNavigationOverlay();
         if(previous==index&&oldScroll>0)nextScroll.post(()->nextScroll.scrollTo(0,oldScroll));
         incoming.post(()->applyControlTheme(incoming));
         if(!newSensitive)incoming.postOnAnimation(()->incoming.postOnAnimation(()->{
-            if(secureGeneration==transition&&!isSensitive(currentPage)){getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);navigation.setSensitive(false);}
+            if(secureGeneration==transition&&!isSensitive(currentPage)){getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);}
         }));
         return page;
     }
@@ -358,13 +380,25 @@ public final class MainActivity extends AppCompatActivity {
     }
     private int manualSource(){return ManualLanguagePair.source(prefs.getInt("manual_source",SourceLanguage.selected(prefs).ordinal()));}
     private int manualTarget(){return ManualLanguagePair.target(prefs.getInt("home_target_v1491",0));}
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (homeTitle != null && event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && (!homeTitle.getGlobalVisibleRect(titleArea)
+                || !titleArea.contains((int)event.getX(),(int)event.getY()))) chatTaps.reset();
+        if (event.getActionMasked() == MotionEvent.ACTION_CANCEL
+                || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) chatTaps.reset();
+        return super.dispatchTouchEvent(event);
+    }
+
     private void detachHomeOverlay(){
+        homeTitle=null;
+        chatTaps.reset();
+        if(chatPage!=null){chatPage.session.close();chatPage=null;}
         removeOptionsImmediately();removeDrawerImmediately();
         if(homeGlass!=null){homeGlass.setEnableDynamicBackground(false);homeGlass.setBackdropSource(null);}
         if(menuGlass!=null){menuGlass.setEnableDynamicBackground(false);menuGlass.setBackdropSource(null);}
         if(newChatGlass!=null){newChatGlass.setEnableDynamicBackground(false);newChatGlass.setBackdropSource(null);newChatGlass=null;}
         if(homeOverlay!=null&&root!=null)root.removeView(homeOverlay);
-        homeOverlay=null;homeGlass=null;menuGlass=null;composerGlow=null;chatStream=null;greeting=null;composerStatus=null;composerLanguage=null;composerActions=null;composerInputRow=null;pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
+        homeOverlay=null;homeGlass=null;menuGlass=null;composerGlow=null;chatStream=null;greeting=null;composerStatus=null;composerLanguage=null;pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
     }
     private void layoutHomeOverlay(){
         if(homeOverlay!=null)homeOverlay.setPadding(homeSafe.left,homeSafe.top,homeSafe.right,Math.max(homeSafe.bottom,homeIme.bottom));
@@ -400,12 +434,15 @@ public final class MainActivity extends AppCompatActivity {
         icon.setOnClickListener(v->{if(currentPage==HOME)openDrawer();else{WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());if(currentPage>SETTINGS)navigateBack();else showHome();}});
         if(home){
             FrameLayout add=glassSurface(24);if(add instanceof com.example.liquidglass.LiquidGlassView)newChatGlass=(com.example.liquidglass.LiquidGlassView)add;
-            ImageButton plus=iconButton(R.drawable.ic_muyi_plus,"新建翻译",ink);add.addView(plus,new FrameLayout.LayoutParams(-1,-1));
+            ImageButton plus=iconButton(R.drawable.ic_muyi_plus,home?"新建翻译":"新建本地对话",ink);add.addView(plus,new FrameLayout.LayoutParams(-1,-1));
             FrameLayout.LayoutParams right=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.END);right.rightMargin=dp(16);right.topMargin=dp(8);homeOverlay.addView(add,right);
-            plus.setOnClickListener(v->{if(historyAvailable()){WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());switchSession("");}});
+            plus.setOnClickListener(v->{
+                if(currentPage==HOME && historyAvailable()){WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());switchSession("");}
+            });
         }
     }
     private void openDrawer(){
+        chatTaps.reset();
         if(drawerLayer!=null||optionLayer!=null||optionWaiting)return;
         if(manualInput!=null)manualInput.clearFocus();
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -431,6 +468,7 @@ public final class MainActivity extends AppCompatActivity {
         ImageView symbol=new ImageView(this);symbol.setImageResource(R.drawable.ic_muyi_mark);symbol.setColorFilter(green);top.addView(symbol,new LinearLayout.LayoutParams(dp(38),dp(38)));
         TextView brand=text("MuYi",27,ink,true);brand.setPadding(dp(10),0,0,0);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         ImageButton close=iconButton(R.drawable.ic_muyi_menu,"关闭导航菜单",ink);top.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));close.setOnClickListener(v->closeDrawer(null));
+        close.setOnLongClickListener(v->{if(!manualBusy&&!locked()&&!importingBackground&&!LocalInference.busy()&&LocalModels.chatVerified(this,LocalModels.selected(this)))closeDrawer(this::openLocalChat);return true;});
         gap(drawer,16);
 
         TextView label=text("翻译历史",13,muted,true);label.setPadding(dp(8),0,0,dp(8));drawer.addView(label);
@@ -530,7 +568,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         content.addView(text("选择背景",25,ink,true));gap(content,8);content.addView(text("可使用默认背景，也可选择手机里的图片。之后在「设置 → 个性化」随时更换，调整模糊和透明度。图片仅保存在本机。",14,muted,false));gap(content,16);
         FrameLayout preview=new FrameLayout(this);backgroundPreview=preview;preview.setBackground(backgroundDrawable());preview.setClipToOutline(true);preview.setOutlineProvider(new android.view.ViewOutlineProvider(){public void getOutline(View v,android.graphics.Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(24));}});content.addView(preview,new LinearLayout.LayoutParams(-1,dp(210)));gap(content,12);
-        Button choose=button(importingBackground?"正在导入图片…":"选择自定义图片",false);choose.setEnabled(!importingBackground);content.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_BACKGROUND);});
+        Button choose=button(importingBackground?"正在导入图片…":"选择自定义图片",false);choose.setEnabled(!importingBackground);content.addView(choose,new LinearLayout.LayoutParams(-1,dp(48)));choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(backgroundPickerIntent(),IMPORT_BACKGROUND);});
         gap(content,8);Button defaults=button(customBackground==null?"默认背景 · 已选中":"使用默认背景",false);content.addView(defaults,new LinearLayout.LayoutParams(-1,dp(48)));defaults.setEnabled(!importingBackground);defaults.setOnClickListener(v->{if(importingBackground)return;if(backgroundFile().exists()&&!backgroundFile().delete()){Toast.makeText(this,"未能移除图片",Toast.LENGTH_SHORT).show();return;}customBackground=null;blurredBackground=null;prefs.edit().putInt("background_blur",0).putBoolean("wallpaper_monet",false).apply();updatePalette();scheduleBlur();showWelcome();});
         gap(content,16);Button go=button("开始使用",true);content.addView(go,new LinearLayout.LayoutParams(-1,dp(52)));go.setEnabled(!importingBackground);go.setOnClickListener(v->{if(!importingBackground)finishWelcome();});
         Button back=composerTextButton();back.setText("上一步");content.addView(back,new LinearLayout.LayoutParams(-1,dp(48)));back.setOnClickListener(v->{if(!importingBackground)setWelcomeStep(1);});
@@ -596,8 +634,8 @@ public final class MainActivity extends AppCompatActivity {
     private boolean manualReady(int engine){
         if(ManualLanguagePair.chinese(manualSource()))return true;
         if(engine==0)return modelInventoryKnown&&!modelQueryInFlight&&OfflineModelCatalog.ready(installedPacks,manualSource());
-        if(engine==1)return LocalModelTranslator.ready(this);
-        return configuredManualApi();
+        if(engine==1)return localAvailable;
+        return apiAvailable;
     }
     private String manualUnavailable(){
         if(manualReady(manualEngine()))return "";
@@ -606,6 +644,9 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void showHome(){
         LinearLayout content=shell("幕译",HOME);
+        // Never touch the filesystem or Android Keystore for every keystroke.
+        localAvailable=LocalModelTranslator.ready(this);
+        apiAvailable=manualEngine()==2 && !ManualLanguagePair.chinese(manualSource()) && configuredManualApi();
         if(!prefs.contains("manual_source"))prefs.edit().putInt("manual_source",manualSource()).apply();
         chatStream=column();content.addView(chatStream,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout welcome=column();welcome.setGravity(Gravity.CENTER);
@@ -613,27 +654,15 @@ public final class MainActivity extends AppCompatActivity {
         greeting=text(personalGreeting(),26,ink,true);greeting.setGravity(Gravity.CENTER);greeting.setPadding(dp(8),dp(16),dp(8),dp(8));welcome.addView(greeting,new LinearLayout.LayoutParams(-1,-2));
         TextView hint=text("粘贴一段原文，选择语言和模型后发送。",14,muted,false);hint.setGravity(Gravity.CENTER);hint.setPadding(dp(12),0,dp(12),0);welcome.addView(hint);
         content.addView(welcome,new LinearLayout.LayoutParams(-1,0,1));welcome.setTag("welcome");
-        composerGlow=new ComposerGlow(this);
-        FrameLayout surface=glassSurface(29);if(surface instanceof com.example.liquidglass.LiquidGlassView)homeGlass=(com.example.liquidglass.LiquidGlassView)surface;
-        LinearLayout panel=column();panel.setPadding(dp(10),dp(6),dp(10),dp(6));
-        composerInputRow=new LinearLayout(this);composerInputRow.setGravity(Gravity.CENTER_VERTICAL);panel.addView(composerInputRow,new LinearLayout.LayoutParams(-1,-2));
-        manualInput=new EditText(this);manualInput.setTextSize(16);manualInput.setTextColor(ink);manualInput.setHintTextColor(muted);
-        manualInput.setHint("输入或粘贴原文");manualInput.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        manualInput.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        manualInput.setMinLines(1);manualInput.setMaxLines(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?2:5);manualInput.setPadding(dp(10),dp(10),dp(8),dp(10));
-        manualInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3000)});
-        manualInput.setSaveEnabled(false);manualInput.setBackgroundColor(Color.TRANSPARENT);manualInput.setText(manualDraft);
-        composerInputRow.addView(manualInput,new LinearLayout.LayoutParams(0,-2,1));
-        composerActions=new LinearLayout(this);composerActions.setGravity(Gravity.CENTER_VERTICAL);panel.addView(composerActions,new LinearLayout.LayoutParams(-1,-2));
-        composerLanguage=composerTextButton();composerLanguage.setPadding(dp(12),0,dp(12),0);composerLanguage.setBackgroundColor(Color.TRANSPARENT);composerLanguage.setOnClickListener(v->requestOptions());
-        composerActions.addView(composerLanguage,new LinearLayout.LayoutParams(-2,dp(38)));
+        manualInput=new EditText(this);
+        composerLanguage=composerTextButton();
+        composerLanguage.setBackgroundColor(Color.TRANSPARENT);
+        composerLanguage.setOnClickListener(v->requestOptions());
         manualButton=iconButton(R.drawable.ic_muyi_send,"发送翻译",primaryInk);
         manualButton.setOnClickListener(v->translateManual());
-        composerActions.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        composerActions.addView(manualButton,new LinearLayout.LayoutParams(dp(42),dp(42)));
-        composerStatus=text("",12,muted,false);composerStatus.setVisibility(View.GONE);composerStatus.setPadding(dp(8),0,dp(8),dp(4));panel.addView(composerStatus);
-        ComposerContainer wrap=new ComposerContainer(this,composerGlow,surface,panel,dp(16),dp(18));wrap.setTag("composer-wrap");
-        FrameLayout.LayoutParams wl=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);homeOverlay.addView(wrap,wl);
+        composerStatus=text("",12,muted,false);
+        ComposerContainer wrap=attachComposer(manualInput,composerLanguage,manualButton,composerStatus,"输入或粘贴原文");
+        manualInput.setText(manualDraft);
         manualInput.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int count,int after){}
             public void onTextChanged(CharSequence s,int st,int before,int count){manualDraft=s.toString();if(!manualBusy){manualStatus="";updateManualUi();}}
@@ -644,6 +673,256 @@ public final class MainActivity extends AppCompatActivity {
         updateManualUi();renderConversation();updatePagePadding();refreshOfflineModels();
         body.requestFocus();
     }
+    /** Same glass, insets and layout in both modes. Each owner supplies unrelated controls. */
+    private ComposerContainer attachComposer(EditText input, Button choice, ImageButton send,
+                                             TextView info, String hint) {
+        composerGlow=new ComposerGlow(this);
+        FrameLayout surface=glassSurface(29);
+        if(surface instanceof com.example.liquidglass.LiquidGlassView)homeGlass=(com.example.liquidglass.LiquidGlassView)surface;
+        LinearLayout panel=column();
+        panel.setPadding(dp(10),dp(6),dp(10),dp(6));
+        input.setTextSize(16);
+        input.setTextColor(ink);
+        input.setHintTextColor(muted);
+        input.setHint(hint);
+        input.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(1);
+        input.setMaxLines(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?2:5);
+        input.setPadding(dp(10),dp(10),dp(8),dp(10));
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3000)});
+        input.setSaveEnabled(false);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        panel.addView(input,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        choice.setPadding(dp(12),0,dp(12),0);
+        choice.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        actions.addView(choice,new LinearLayout.LayoutParams(currentPage==LOCAL_CHAT?0:-2,dp(42),currentPage==LOCAL_CHAT?1:0));
+        if(currentPage==HOME)actions.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        actions.addView(send,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        info.setVisibility(View.GONE);
+        info.setPadding(dp(8),0,dp(8),dp(4));
+        info.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.addView(info);
+        ComposerContainer wrap=new ComposerContainer(this,composerGlow,surface,panel,dp(16),dp(18));
+        wrap.setTag("composer-wrap");
+        homeOverlay.addView(wrap,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
+        return wrap;
+    }
+
+    private void openLocalChat() {
+        chatTaps.reset();
+        if(currentPage!=HOME||!resumed||optionLayer!=null||optionWaiting||drawerLayer!=null||manualBusy||locked()||importingBackground||LocalInference.busy())return;
+        LocalModels.Entry selected=LocalModels.selected(this);
+        if(!LocalModels.chatVerified(this,selected))return;
+        WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());
+        if(manualInput!=null)manualInput.clearFocus();
+        shell("本地聊天", LOCAL_CHAT);
+        chatPage = new ChatPage();
+        chatPage.mount(selected);
+    }
+
+    /** The chat controls have no connection to manualDraft, API selection or TranslationHistory. */
+    private final class ChatPage implements LocalChatSession.Listener {
+        private final EditText input = new EditText(MainActivity.this);
+        private final Button chooser = composerTextButton();
+        private final ImageButton action = iconButton(R.drawable.ic_muyi_send, "发送消息", primaryInk);
+        private final TextView info = text("", 13, muted, false);
+        private final LinearLayout intro = column();
+        private LocalModels.Entry model;
+        private LocalChatSession session;
+        private TextView answer;
+        private TranslationActivityIndicator dots;
+        private int controlState = -1;
+
+        void mount(LocalModels.Entry selected) {
+            chatStream = column();
+            page.addView(chatStream, new LinearLayout.LayoutParams(-1, -2));
+            intro.setGravity(Gravity.CENTER);
+            TextView welcome = text("想聊点什么？", 25, ink, true);
+            welcome.setGravity(Gravity.CENTER);
+            intro.addView(welcome);
+            gap(intro, 12);
+            TextView privacy = text("仅在本机处理，返回首页后清空对话。", 14, muted, false);
+            privacy.setGravity(Gravity.CENTER);
+            intro.addView(privacy);
+            page.addView(intro, new LinearLayout.LayoutParams(-1, 0, 1));
+
+            ComposerContainer wrap = attachComposer(input, chooser, action, info, "发送消息给本地模型");
+            input.setImeOptions(input.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+                chatStream.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            }
+            chooser.setOnClickListener(v -> pickModel());
+            action.setOnClickListener(v -> sendOrStop());
+            input.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void afterTextChanged(Editable s) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (chatPage != ChatPage.this) return;
+                    info.setVisibility(View.GONE);
+                    updateControls();
+                }
+            });
+            input.setOnFocusChangeListener((v, focused) -> {
+                if (chatPage == this && composerGlow != null && session != null) composerGlow.state(focused, session.busy());
+            });
+            wrap.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+                if (chatPage != this || b - t == ob - ot) return;
+                updatePagePadding();
+                if (session.busy() || session.hasTurns()) scrollToChatEnd();
+            });
+            scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+                if (chatPage == this && b - t < ob - ot && input.hasFocus()) scrollToChatEnd();
+            });
+            reset(selected);
+            updatePagePadding();
+            body.requestFocus();
+        }
+
+        private void reset(LocalModels.Entry next) {
+            if (chatPage != this) return;
+            if (session != null) session.close();
+            model = next;
+            session = new LocalChatSession(new LocalChatModel(MainActivity.this, next.file),
+                    LocalInference.WORKER, ui::post, this);
+            chatStream.removeAllViews();
+            answer = null;
+            dots = null;
+            intro.setVisibility(View.VISIBLE);
+            info.setVisibility(View.GONE);
+            input.setText("");
+            chooser.setText(getString(R.string.chat_model_name, next.label));
+            chooser.setContentDescription("本地模型 " + next.label + "，选择聊天模型");
+            updateControls();
+            scroll.scrollTo(0, 0);
+        }
+
+        private void confirmReset(LocalModels.Entry next) {
+            if (chatPage != this) return;
+            if (!session.busy() && !session.hasTurns() && input.length() == 0) {
+                reset(next);
+                return;
+            }
+            boolean switching = !model.id.equals(next.id);
+            new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                    .setTitle(switching ? "切换聊天模型？" : "新建本地对话？")
+                    .setMessage("继续会清空本次聊天和草稿。翻译记录会保留。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton(switching ? "切换" : "新建", (dialog, which) -> reset(next)).show();
+        }
+
+        private void pickModel() {
+            if (chatPage != this || session.busy()) return;
+            List<LocalModels.Entry> models = LocalModels.entries(MainActivity.this);
+            models.removeIf(entry->!LocalModels.chatVerified(MainActivity.this,entry));
+            if(models.isEmpty())return;
+            String[] labels = new String[models.size()];
+            int selected = -1;
+            for (int i = 0; i < labels.length; i++) {
+                LocalModels.Entry item = models.get(i);
+                labels[i] = item.label;
+                if (model.id.equals(item.id)) selected = i;
+            }
+            new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
+                    .setTitle("选择聊天模型")
+                    .setSingleChoiceItems(labels, selected, (dialog, index) -> {
+                        dialog.dismiss();
+                        LocalModels.Entry item = models.get(index);
+                        if (!model.id.equals(item.id)) confirmReset(item);
+                    })
+                    .setNegativeButton("取消", null).show();
+        }
+
+        private void updateControls() {
+            boolean busy = session.busy();
+            boolean enabled = busy || !input.getText().toString().trim().isEmpty();
+            int next = busy ? 2 : enabled ? 1 : 0;
+            if (controlState == next) return;
+            controlState = next;
+            input.setEnabled(!busy);
+            chooser.setEnabled(!busy);
+            action.setEnabled(enabled);
+            action.setImageResource(busy ? R.drawable.ic_muyi_stop : R.drawable.ic_muyi_send);
+            action.setColorFilter(enabled ? primaryInk : muted);
+            action.setBackground(outline(enabled ? green : soft, 24, 0));
+            action.setContentDescription(busy ? "停止生成" : "发送消息");
+            composerGlow.state(input.hasFocus(), busy);
+        }
+
+        private void sendOrStop() {
+            if (chatPage != this) return;
+            if (session.busy()) {
+                session.stop();
+                return;
+            }
+            String question = input.getText().toString().trim();
+            if (!session.send(question)) return;
+            WindowCompat.getInsetsController(getWindow(), root).hide(WindowInsetsCompat.Type.ime());
+            input.clearFocus();
+            input.setText("");
+            intro.setVisibility(View.GONE);
+            addConversationRow(question, "", 1);
+            answer = (TextView) chatStream.getChildAt(chatStream.getChildCount() - 1);
+            answer.animate().cancel();
+            answer.setTranslationY(0);
+            answer.setAlpha(1);
+            answer.setVisibility(View.GONE);
+            dots = new TranslationActivityIndicator(MainActivity.this, green);
+            dots.setContentDescription("本地模型正在生成回复");
+            chatStream.addView(dots, new LinearLayout.LayoutParams(dp(56), dp(48)));
+            animateMessage(dots, dp(8));
+            updateControls();
+            scrollToChatEnd();
+        }
+
+        private void removeDots() {
+            if (dots != null) chatStream.removeView(dots);
+            dots = null;
+        }
+
+        @Override public void preview(String value) {
+            if (chatPage != this || answer == null) return;
+            boolean first = dots != null;
+            boolean follow = page.getHeight() - scroll.getHeight() - scroll.getScrollY() <= dp(56);
+            removeDots();
+            answer.setText(value);
+            if (first) {
+                answer.setVisibility(View.VISIBLE);
+                animateMessage(answer, dp(8));
+            }
+            if (first || follow) {
+                ScrollView current = scroll;
+                current.postOnAnimation(() -> {
+                    if (scroll == current && chatPage == this) current.scrollTo(0, page.getHeight());
+                });
+            }
+        }
+
+        @Override public void success(String value) {
+            preview(value);
+            answer = null;
+            while (chatStream.getChildCount() > LocalChatSession.DISPLAY_TURNS * 2) chatStream.removeViews(0, 2);
+            updateControls();
+        }
+
+        @Override public void failure(String question, String reason) {
+            removeDots();
+            chatStream.removeViews(chatStream.getChildCount() - 2, 2);
+            answer = null;
+            if (!session.hasTurns()) intro.setVisibility(View.VISIBLE);
+            input.setText(question);
+            input.setSelection(input.length());
+            info.setText(reason);
+            info.setVisibility(View.VISIBLE);
+            updateControls();
+        }
+    }
+
     private int manualEngine(){return Math.max(0,Math.min(2,prefs.getInt("manual_engine",0)));}
     private final String[] manualEngines={"Google 离线","已下载模型","第三方 API"};
     private boolean keyboardVisible(){
@@ -651,6 +930,7 @@ public final class MainActivity extends AppCompatActivity {
         return homeIme.bottom>homeSafe.bottom+dp(8)||(insets!=null&&insets.isVisible(WindowInsetsCompat.Type.ime()));
     }
     private void requestOptions(){
+        chatTaps.reset();
         if(manualBusy||optionWaiting||optionLayer!=null||currentPage!=HOME)return;
         optionRestoreIme=keyboardVisible()&&manualInput!=null&&manualInput.hasFocus();
         optionWaiting=true;final int generation=++optionGeneration;
@@ -771,7 +1051,9 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout group=column();group.setBackground(outline(dark?0xe6262d38:0xeefafafa,20,0));group.setClipToOutline(true);
             boolean choosingSource=side==0;String[] labels=choosingSource?ManualLanguagePair.SOURCES:TARGET_LABELS;
             for(int i=0;i<labels.length;i++){final int chosen=i;choiceRow(group,labels[i],"",i==(choosingSource?manualSource():manualTarget()),()->{
-                prefs.edit().putInt(choosingSource?"manual_source":"home_target_v1491",chosen).apply();updateManualUi();closeOptions(true,null);
+                prefs.edit().putInt(choosingSource?"manual_source":"home_target_v1491",chosen).apply();
+                if(choosingSource&&manualEngine()==2&&!ManualLanguagePair.chinese(chosen))apiAvailable=configuredManualApi();
+                updateManualUi();closeOptions(true,null);
             });}
             rows.replace(group,side);
         };
@@ -784,8 +1066,10 @@ public final class MainActivity extends AppCompatActivity {
     private void buildModelOptions(LinearLayout list){
         list.addView(text("翻译模型",20,ink,true));gap(list,12);
         LinearLayout group=optionGroup(list);LocalModels.Entry local=LocalModels.selected(this);boolean configured=configuredManualApi();
-        String[] statuses={manualReady(0)?"可离线使用":modelQueryInFlight?"检查中":"未下载 · 前往管理语言包",local==null?"未下载 · 前往管理模型":local.label,configured?"在线 · "+prefs.getString("ai_model",""):"未配置 · 前往第三方 API"};
-        for(int i=0;i<manualEngines.length;i++){final int chosen=i;choiceRow(group,manualEngines[i],statuses[i],i==manualEngine()&&manualReady(i),()->{
+        localAvailable=local!=null;
+        apiAvailable=configured;
+        String[] statuses={ManualLanguagePair.chinese(manualSource())?"繁简转换无需模型":manualReady(0)?"可离线使用":modelQueryInFlight?"检查中":"未下载 · 前往管理语言包",local==null?"未下载 · 前往管理模型":local.label,configured?"在线 · "+prefs.getString("ai_model",""):"未配置 · 前往第三方 API"};
+        for(int i=0;i<manualEngines.length;i++){final int chosen=i;choiceRow(group,manualEngines[i],statuses[i],i==manualEngine()&&!ManualLanguagePair.chinese(manualSource())&&manualReady(i),()->{
             if(chosen==0&&!manualReady(0)){closeOptions(false,()->showSettingsDetail(SET_MODELS));return;}
             if(chosen==1&&!LocalModelTranslator.ready(this)){closeOptions(false,()->showSettingsDetail(SET_MODELS));return;}
             if(chosen==2&&!configuredManualApi()){closeOptions(false,this::apiPage);return;}
@@ -797,7 +1081,7 @@ public final class MainActivity extends AppCompatActivity {
     private void renderConversation(){renderConversation(0);}
     private void renderConversation(int animation){
         if(chatStream==null)return;chatStream.removeAllViews();pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
-        for(int i=0;i<conversation.size();i++){String[] pair=conversation.get(i);addConversationRow(pair[0],pair[1],animation==2&&i==conversation.size()-1?2:0);}
+        for(int i=0;i<conversation.size();i++){String[] pair=conversation.get(i);addConversationRow(pair[0],pair[1],animation==2&&i==conversation.size()-1?2:0);if(pair.length>=4){chatStream.getChildAt(chatStream.getChildCount()-2).setTag(pair[2]);chatStream.getChildAt(chatStream.getChildCount()-1).setTag(pair[3]);}}
         if(manualBusy&&!pendingOriginal.isEmpty())addPendingRow(animation==1);
         View welcome=page.findViewWithTag("welcome");if(welcome!=null)welcome.setVisibility(conversation.isEmpty()&&!manualBusy?View.VISIBLE:View.GONE);
         if(!conversation.isEmpty()||manualBusy)scrollToChatEnd();
@@ -808,14 +1092,16 @@ public final class MainActivity extends AppCompatActivity {
         addConversationRow(pendingOriginal,"",animate?1:0);
         pendingSourceView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-2);
         pendingResultView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-1);
+        pendingSourceView.setTag(String.valueOf(pendingSource));pendingResultView.setTag(String.valueOf(pendingTarget));
         pendingResultView.animate().cancel();pendingResultView.setAlpha(1f);pendingResultView.setTranslationY(0);pendingResultView.setVisibility(View.GONE);
         pendingIndicator=new TranslationActivityIndicator(this,green);LinearLayout.LayoutParams indicatorLp=new LinearLayout.LayoutParams(dp(56),dp(48));indicatorLp.leftMargin=dp(4);chatStream.addView(pendingIndicator,indicatorLp);
         if(animate)animateMessage(pendingIndicator,dp(8));scrollToChatEnd();
     }
     private void addConversationRow(String original,String translated,int animation){
-        TextView source=text(original,16,ink,false);source.setTextIsSelectable(true);source.setPadding(dp(16),dp(12),dp(16),dp(12));source.setBackground(outline(soft,20,0));
+        TextView source=currentPage==HOME?speechText(original,16):text(original,16,ink,false);source.setTextIsSelectable(true);source.setPadding(dp(16),dp(12),dp(16),dp(12));source.setBackground(outline(soft,20,0));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.gravity=Gravity.END;lp.leftMargin=dp(32);lp.topMargin=dp(16);chatStream.addView(source,lp);
-        TextView result=text(translated,23,ink,false);result.setTextIsSelectable(true);result.setPadding(dp(4),dp(16),dp(4),dp(12));chatStream.addView(result,new LinearLayout.LayoutParams(-1,-2));
+        TextView result=currentPage==HOME?speechText(translated,23):text(translated,currentPage==LOCAL_CHAT?17:23,ink,false);result.setTextIsSelectable(true);result.setPadding(dp(4),dp(16),dp(4),dp(12));chatStream.addView(result,new LinearLayout.LayoutParams(-1,-2));
+        if(currentPage==HOME){addSpeechAction(source,true);addSpeechAction(result,false);}
         if(animation==1){animateMessage(source,dp(12));animateMessage(result,dp(8));}
         if(animation==2)animateMessage(result,dp(8));
     }
@@ -823,7 +1109,7 @@ public final class MainActivity extends AppCompatActivity {
         if(!android.animation.ValueAnimator.areAnimatorsEnabled())return;
         view.animate().cancel();view.setAlpha(0f);view.setTranslationY(offset);view.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
-    private void scrollToChatEnd(){final ScrollView target=scroll;if(target!=null)target.post(()->{if(currentPage==HOME&&scroll==target){int y=Math.max(0,target.getChildAt(0).getHeight()-target.getHeight());if(android.animation.ValueAnimator.areAnimatorsEnabled())target.smoothScrollTo(0,y);else target.scrollTo(0,y);}});}
+    private void scrollToChatEnd(){final ScrollView target=scroll;if(target!=null)target.post(()->{if((currentPage==HOME||currentPage==LOCAL_CHAT)&&scroll==target){int y=Math.max(0,target.getChildAt(0).getHeight()-target.getHeight());if(android.animation.ValueAnimator.areAnimatorsEnabled())target.smoothScrollTo(0,y);else target.scrollTo(0,y);}});}
     private void updateManualUi(){
         if(manualInput!=null)manualInput.setEnabled(!manualBusy);
         if(manualButton!=null){
@@ -839,8 +1125,9 @@ public final class MainActivity extends AppCompatActivity {
         if(isDestroyed())return;
         manualBusy=false;manualStatus=message;
         boolean success=result!=null&&!result.trim().isEmpty();
+        if(!success)Diagnostics.record(this,"TRANSLATION_FAILED");
         if(success){
-            history.append(pendingOriginal,result);syncConversation();saveHistory();
+            history.append(pendingOriginal,result,pendingSource,pendingTarget);syncConversation();saveHistory();
             manualDraft="";manualStatus="";if(manualInput!=null)manualInput.setText("");
         }else{manualDraft=pendingOriginal;if(manualInput!=null)manualInput.setText(manualDraft);manualStatus=message;}
         pendingOriginal="";updateManualUi();
@@ -856,12 +1143,15 @@ public final class MainActivity extends AppCompatActivity {
         final TargetLanguage target=TargetLanguage.at(manualTarget());
         int engine=manualEngine();
         if(!manualReady(engine)){manualStatus=manualUnavailable();updateManualUi();return;}
-        String key=engine==2?ApiKeys.read(prefs.getString("ai_key","")):"";
+        if(!source.isChineseScript()&&engine==1&&(testingLocal||importing||(CaptureService.running&&selectedEngine()==1))){
+            manualStatus="本地模型正忙，请先停止屏幕翻译或等待模型任务完成";updateManualUi();return;
+        }
+        String key=!source.isChineseScript()&&engine==2?ApiKeys.read(prefs.getString("ai_key","")):"";
         if(!source.isChineseScript()&&engine==2&&key.trim().isEmpty()){manualStatus="请先在设置 → 第三方 API 中配置密钥";updateManualUi();return;}
         if(!source.isChineseScript()&&engine==1&&!LocalModelTranslator.ready(this)){manualStatus="请先导入本地模型";updateManualUi();return;}
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         if(manualInput!=null)manualInput.clearFocus();
-        manualBusy=true;pendingOriginal=original;manualDraft="";if(manualInput!=null)manualInput.setText("");manualStatus="";updateManualUi();addPendingRow(true);
+        manualBusy=true;pendingOriginal=original;pendingSource=manualSource();pendingTarget=manualTarget();manualDraft="";if(manualInput!=null)manualInput.setText("");manualStatus="";updateManualUi();addPendingRow(true);
         if(source.isChineseScript()){
             new Thread(()->{try{String value=target.convert(original);ui.post(()->completeManual(value,""));}catch(Exception e){ui.post(()->completeManual(null,"中文转换失败"));}},"script-conversion").start();return;
         }
@@ -937,22 +1227,29 @@ public final class MainActivity extends AppCompatActivity {
         }
         gap(content,12);
         LinearLayout screen=card();content.addView(screen);
-        screen.addView(text("识别选项",16,ink,true));gap(screen,8);
-        screenMode=toggle("屏幕文字翻译",prefs.getBoolean("screen_enabled",true));screen.addView(screenMode);gap(screen,8);
+        screen.addView(text("翻译模式",16,ink,true));gap(screen,8);
+        RadioGroup modes=new RadioGroup(this);modeGroup=modes;String[] modeLabels={"屏幕翻译","纯语音翻译","综合翻译"};
+        boolean screenOn=prefs.getBoolean("screen_enabled",true),voiceOn=!chinese&&prefs.getBoolean("voice_enabled",false);
+        for(int i=0;i<3;i++){RadioButton item=new PressFeedback.AnimatedRadioButton(this);item.setId(330+i);item.setText(modeLabels[i]);styleEngineRow(item);item.setEnabled(!locked()&&(!chinese||i==0));modes.addView(item);}
+        modes.check(screenOn?(voiceOn?332:330):(voiceOn?331:-1));screen.addView(modes);
+        modes.setOnCheckedChangeListener((g,id)->{if(locked())return;int n=id-330;if(n<0||n>2)return;prefs.edit().putBoolean("screen_enabled",n!=1).putBoolean("voice_enabled",n!=0).apply();showTranslate();});
+        gap(screen,8);divider(screen);gap(screen,8);
+        screenMode=toggle("屏幕文字翻译",prefs.getBoolean("screen_enabled",true));if(screenOn&&voiceOn)screen.addView(screenMode);gap(screen,8);
         detail(screen,"识别说明","屏幕文字 → 悬浮字幕","识别屏幕中的文字，并显示悬浮字幕。");gap(screen,8);
         screenResult=text("等待屏幕译文",16,ink,false);screen.addView(screenResult);
-        screenMode.setOnCheckedChangeListener((b,checked)->{if(locked())return;prefs.edit().putBoolean("screen_enabled",checked).apply();refreshState();});
+        screenMode.setOnCheckedChangeListener((b,checked)->{if(locked())return;prefs.edit().putBoolean("screen_enabled",checked).apply();showTranslate();});
         gap(screen,12);divider(screen);gap(screen,8);
         LinearLayout speech=screen;
-        voiceMode=toggle("系统语音翻译",!chinese&&prefs.getBoolean("voice_enabled",false));speech.addView(voiceMode);gap(speech,8);
-        detail(speech,"识别说明","设备播放声音 · 不读取麦克风","识别设备播放的声音，不读取麦克风。仅支持系统允许捕获的音频。");
+        voiceMode=toggle("系统语音翻译",!chinese&&prefs.getBoolean("voice_enabled",false));if(screenOn&&voiceOn)speech.addView(voiceMode);gap(speech,8);
+        if(voiceOn){speech.addView(text("音频来源",14,ink,true));audioSourceGroup=choices(speech,new String[]{"内部音频","麦克风"},prefs.getBoolean("audio_microphone",false)?1:0,560,i->{if(!locked())prefs.edit().putBoolean("audio_microphone",i==1).apply();else showTranslate();});}
+        detail(speech,"识别说明","离线识别所选音频","内部音频仅捕获系统允许共享的媒体声音；麦克风仅在选中时采集。纯语音模式不读取屏幕图像。");
         TextView speechReady=text(speechModelDescription(),13,muted,false);gap(speech,8);
         voiceResult=text("等待语音译文",16,ink,false);speech.addView(voiceResult);
         voiceMode.setOnCheckedChangeListener((b,checked)->{
             if(locked()||chinese){return;}
             if(checked&&!prefs.getBoolean("voice_enabled",false)){
                 new AlertDialog.Builder(this).setTitle("启用系统语音翻译？").setMessage("通过系统共享许可读取允许捕获的媒体声音，使用离线 Vosk 转写。第三方 API 模式可能上传转写文字。").setPositiveButton("开启",(d,w)->{prefs.edit().putBoolean("voice_enabled",true).apply();refreshState();}).setNegativeButton("取消",(d,w)->voiceMode.setChecked(false)).setOnCancelListener(d->voiceMode.setChecked(false)).show();
-            }else if(!checked)prefs.edit().putBoolean("voice_enabled",false).apply();
+            }else if(!checked){prefs.edit().putBoolean("voice_enabled",false).apply();showTranslate();return;}
             refreshState();
         });
         LinearLayout speechRow=new LinearLayout(this);speechRow.setGravity(Gravity.CENTER_VERTICAL);speechRow.addView(speechReady,new LinearLayout.LayoutParams(0,-2,1));Button speechSettings=button(PlaybackSpeech.ready(this,SourceLanguage.selected(prefs))?"管理":"下载",false);speechRow.addView(speechSettings);speech.addView(speechRow);speechSettings.setEnabled(!chinese);speechSettings.setOnClickListener(v->openSettingsSection(true));
@@ -980,20 +1277,69 @@ public final class MainActivity extends AppCompatActivity {
         prefs.edit().putBoolean("ai_enabled",index==2).putBoolean("local_llm",index==1).putBoolean("ai_thinking",false).putBoolean("ai_web_search",false).apply();
         idleStatus="";showTranslate();
     }
-    private boolean locked(){return CaptureService.running||starting||downloading||askingCapture||importing||testingLocal||modelDownload>=0;}
+    private boolean locked(){return CaptureService.running||starting||downloading||askingCapture||importing||testingLocal||manualLocal!=null||modelDownload>=0;}
     private String speechModelDescription(){
         SourceLanguage lang=SourceLanguage.selected(prefs);
         if(!lang.supportsVoice())return "繁简转换仅处理文字。语音翻译请选择日语、英语或德语。";
         return PlaybackSpeech.ready(this,lang)?"已安装 "+lang.nameChinese+" 语音模型":"尚未安装 "+lang.nameChinese+" 语音模型";
     }
     private void openSettingsSection(boolean speech){showSettingsDetail(speech?SET_AUDIO:SET_MODELS);}
+    private void showDiagnostics(){
+        LinearLayout content=shell("诊断日志",DIAGNOSTICS);LinearLayout c=card();content.addView(c);
+        c.addView(text("仅记录固定事件代码和时间，不记录密钥、原文、截图或音频。上限 128 KiB。",14,muted,false));gap(c,12);
+        String log=Diagnostics.read(this);TextView lines=text(log.isEmpty()?"暂无日志":log,13,ink,false);lines.setTextIsSelectable(true);c.addView(lines);gap(c,12);
+        Button copy=button("复制",false);c.addView(copy);copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("MuYi diagnostics",Diagnostics.read(this)));});
+        Button export=button("导出",false);c.addView(export);export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MuYi-diagnostics.txt"),EXPORT_LOG));
+        Button clear=button("清除",false);c.addView(clear);clear.setOnClickListener(v->new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清除诊断日志？").setNegativeButton("取消",null).setPositiveButton("清除",(dialog,w)->{Diagnostics.clear(this);showDiagnostics();}).show());
+    }
+    private void addSpeechAction(TextView view,boolean original){
+        Drawable icon=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,R.drawable.ic_muyi_speak).mutate();icon.setTint(muted);icon.setBounds(0,0,dp(22),dp(22));view.setCompoundDrawablesRelative(null,null,icon,null);view.setCompoundDrawablePadding(dp(10));
+        Runnable read=()->{
+            String value=view.getText().toString();
+            java.util.Locale locale;
+            int saved=-1;try{saved=Integer.parseInt(String.valueOf(view.getTag()));}catch(NumberFormatException ignored){}
+            if(!original)locale=(saved<0?manualTarget():saved)==1?java.util.Locale.TRADITIONAL_CHINESE:java.util.Locale.SIMPLIFIED_CHINESE;
+            else{int language=saved<0?manualSource():saved;if(saved<0&&value.matches("(?s).*?[\u3040-\u30ff].*"))language=0;else if(saved<0&&value.matches("(?s).*?[\u4e00-\u9fff].*"))language=3;
+                locale=language==0?java.util.Locale.JAPANESE:language==2?java.util.Locale.GERMAN:language>=3?java.util.Locale.CHINESE:java.util.Locale.ENGLISH;}
+            speech().speak(value,locale,prefs,msg->{Diagnostics.record(this,"TTS_FAILED");Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();});
+        };
+        ((SpeechTextView)view).read=read;
+        ViewCompat.addAccessibilityAction(view,"朗读或停止",(v,args)->{v.performClick();return true;});
+    }
+    private TextView speechText(String value,int size){
+        SpeechTextView v=new SpeechTextView();v.setText(value);v.setTextSize(size);v.setTextColor(ink);v.setLineSpacing(dp(2),1f);return v;
+    }
+    private final class SpeechTextView extends androidx.appcompat.widget.AppCompatTextView {
+        Runnable read;boolean iconGesture;
+        SpeechTextView(){super(MainActivity.this);}
+        private boolean iconHit(MotionEvent event){return event.getX()>=getWidth()-getPaddingRight()-dp(36)&&event.getX()<=getWidth()&&Math.abs(event.getY()-getHeight()/2f)<=dp(24);}
+        @Override public boolean onTouchEvent(MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN)iconGesture=read!=null&&iconHit(event);
+            if(!iconGesture)return super.onTouchEvent(event);
+            if(action==MotionEvent.ACTION_UP){iconGesture=false;if(iconHit(event))performClick();}
+            else if(action==MotionEvent.ACTION_CANCEL)iconGesture=false;
+            return true;
+        }
+        @Override public boolean performClick(){super.performClick();if(read!=null){read.run();return true;}return false;}
+    }
+    private void showTtsSettings(){
+        LinearLayout content=shell("文字朗读",SET_TTS);LinearLayout c=card();content.addView(c);
+        c.addView(text("仅使用已安装且不依赖网络的系统语音。点击译文或原文旁的朗读图标，重复点击可停止。",14,muted,false));gap(c,12);
+        c.addView(text("语速",16,ink,true));SeekBar rate=new SeekBar(this);rate.setMax(150);rate.setProgress(prefs.getInt("tts_rate",100)-50);c.addView(rate);
+        rate.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int value,boolean user){if(user)prefs.edit().putInt("tts_rate",value+50).apply();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+        Button engine=button("语音引擎",false);c.addView(engine);engine.setOnClickListener(v->speech().prepare("",ok->{if(!ok||currentPage!=SET_TTS)return;List<android.speech.tts.TextToSpeech.EngineInfo> list=speech().engines();String[] labels=new String[list.size()+1];labels[0]="系统默认";for(int i=0;i<list.size();i++)labels[i+1]=list.get(i).label;new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("选择语音引擎").setItems(labels,(dialog,i)->prefs.edit().putString("tts_engine",i==0?"":list.get(i-1).name).remove("tts_voice").apply()).show();}));
+        Button voice=button("离线音色",false);c.addView(voice);voice.setOnClickListener(v->speech().prepare(prefs.getString("tts_engine",""),ok->{if(!ok||currentPage!=SET_TTS)return;List<android.speech.tts.Voice> list=speech().voices();String[] labels=new String[list.size()+1];labels[0]="按语言自动选择";for(int i=0;i<list.size();i++)labels[i+1]=list.get(i).getLocale().getDisplayName()+" · "+list.get(i).getName();new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("选择离线音色").setItems(labels,(dialog,i)->prefs.edit().putString("tts_voice",i==0?"":list.get(i-1).getName()).apply()).show();}));
+        Button stop=button("停止朗读",false);c.addView(stop);stop.setOnClickListener(v->{if(tts!=null)tts.stop();});
+    }
     private void showSettings(){
         LinearLayout content=shell("设置",SETTINGS);
         content.addView(text("翻译",13,muted,true));gap(content,8);LinearLayout group=card();content.addView(group);group.setPadding(dp(12),0,dp(12),0);
         menuRow(group,"翻译语言",languageSubtitle(),()->showSettingsDetail(SET_LANGUAGE));divider(group);
         menuRow(group,"字幕与识别","位置、字号与扫描频率",()->showSettingsDetail(SET_SUBTITLE));divider(group);
         menuRow(group,"本地模型","导入、下载与测试",()->showSettingsDetail(SET_MODELS));divider(group);
-        menuRow(group,"系统音频识别",speechModelDescription(),()->showSettingsDetail(SET_AUDIO));
+        menuRow(group,"语音识别",speechModelDescription(),()->showSettingsDetail(SET_AUDIO));divider(group);
+        menuRow(group,"文字朗读","离线语音、语速与引擎",this::showTtsSettings);
         gap(content,16);content.addView(text("应用",13,muted,true));gap(content,8);LinearLayout app=card();content.addView(app);app.setPadding(dp(12),0,dp(12),0);
         menuRow(app,"个性化","界面风格、壁纸与主题取色",()->showSettingsDetail(SET_APPEARANCE));divider(app);
         menuRow(app,"隐私与权限","屏幕共享与悬浮窗",()->showSettingsDetail(SET_PRIVACY));divider(app);
@@ -1115,7 +1461,7 @@ public final class MainActivity extends AppCompatActivity {
         row.setFocusable(true);row.setContentDescription(getString(R.string.expand_state,title));row.setOnClickListener(v->{
             boolean expanded=details.getVisibility()!=View.VISIBLE;details.setVisibility(expanded?View.VISIBLE:View.GONE);
             arrow.setRotation(expanded?90f:0f);row.setContentDescription(getString(expanded?R.string.collapse_state:R.string.expand_state,title));
-            if(navigation!=null)navigation.refresh();
+
         });host.addView(row,new LinearLayout.LayoutParams(-1,-2));
     }
     private boolean isInCurrentBody(View v){android.view.ViewParent parent=v.getParent();while(parent instanceof View){if(parent==body)return true;parent=parent.getParent();}return false;}
@@ -1177,7 +1523,7 @@ public final class MainActivity extends AppCompatActivity {
     private void repaintBackground(){
         if(backdropHost!=null)backdropHost.setBackground(backgroundDrawable());
         if(backgroundPreview!=null)backgroundPreview.setBackground(backgroundDrawable());
-        if(navigation!=null)navigation.refresh();
+
     }
     private void addBackgroundSettings(LinearLayout content){
         LinearLayout appearance=card();content.addView(appearance);appearance.addView(text("个性化",20,ink,true));gap(appearance,8);
@@ -1199,7 +1545,7 @@ public final class MainActivity extends AppCompatActivity {
         TextView previewLabel=text("背景预览",14,ink,true);previewLabel.setGravity(Gravity.CENTER);
         previewLabel.setBackground(outline(cardColor,12,0));FrameLayout.LayoutParams pl=new FrameLayout.LayoutParams(dp(116),dp(42),Gravity.CENTER);preview.addView(previewLabel,pl);
         appearance.addView(preview,new LinearLayout.LayoutParams(-1,dp(112)));gap(appearance,8);
-        Button choose=button("选择图片",false);appearance.addView(choose);choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),IMPORT_BACKGROUND);});
+        Button choose=button("选择图片",false);appearance.addView(choose);choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(backgroundPickerIntent(),IMPORT_BACKGROUND);});
         gap(appearance,8);
         TextView strength=text("图片显示强度 · "+prefs.getInt("background_strength",65)+"%",13,muted,false);appearance.addView(strength);
         SeekBar intensity=new SeekBar(this);intensity.setMax(100);intensity.setProgress(prefs.getInt("background_strength",65));intensity.setEnabled(customBackground!=null);appearance.addView(intensity);
@@ -1210,7 +1556,7 @@ public final class MainActivity extends AppCompatActivity {
         TextView opacity=text("界面卡片不透明度 · "+prefs.getInt("card_opacity",92)+"%",13,muted,false);appearance.addView(opacity);
         SeekBar opacityBar=new SeekBar(this);opacityBar.setMax(100);opacityBar.setProgress(prefs.getInt("card_opacity",92));appearance.addView(opacityBar);
         opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("card_opacity",value).apply();opacity.setText(getString(R.string.card_opacity,value));refreshCards(body);if(navigation!=null)navigation.refresh();}}
+            public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("card_opacity",value).apply();opacity.setText(getString(R.string.card_opacity,value));refreshCards(body);}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}
         });
         TextView blurLabel=text("壁纸高斯模糊 · "+prefs.getInt("background_blur",customBackground==null?0:25)+"%",13,muted,false);appearance.addView(blurLabel);
@@ -1232,6 +1578,7 @@ public final class MainActivity extends AppCompatActivity {
         }catch(Exception ignored){}
         return "local-model.task";
     }
+    private Intent backgroundPickerIntent(){return Build.VERSION.SDK_INT>=33?new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"):new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);}
     private void importBackground(Uri uri){
         if(importingBackground)return;importingBackground=true;if(currentPage==WELCOME)showWelcome();
         new Thread(()->{
@@ -1316,7 +1663,7 @@ public final class MainActivity extends AppCompatActivity {
             TextView modelName=text(e.label+"\n"+(e.file.length()/1048576)+" MB"+(chosenModel!=null&&e.id.equals(chosenModel.id)?" · 当前模型":""),13,ink,false);
             row.addView(modelName,new LinearLayout.LayoutParams(0,-2,1));
             Button remove=button("删除",false);row.addView(remove,new LinearLayout.LayoutParams(dp(78),dp(48)));local.addView(row);
-            remove.setOnClickListener(v->{if(locked()){Toast.makeText(this,"请先停止翻译和测试",Toast.LENGTH_SHORT).show();return;}
+            remove.setOnClickListener(v->{if(locked()||LocalInference.busy()){Toast.makeText(this,"请先停止翻译和测试",Toast.LENGTH_SHORT).show();return;}
                 new AlertDialog.Builder(this).setTitle("删除模型？").setMessage(e.label+" 将从 MuYi 中删除，原下载文件不受影响。").setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->{if(!locked()){if(LocalModels.remove(this,e))showSettingsDetail(SET_MODELS);else Toast.makeText(this,"删除失败",Toast.LENGTH_SHORT).show();}}).show();});
         }
         Button importFile=button("导入本地模型",false);local.addView(importFile);
@@ -1324,6 +1671,17 @@ public final class MainActivity extends AppCompatActivity {
         testLocal.setOnClickListener(v->{if(locked()){localResult.setText("请先停止翻译和导入");return;}if(!LocalModelTranslator.ready(this)){localResult.setText("请先导入模型");return;}testingLocal=true;testLocal.setEnabled(false);localResult.setText("正在端侧推理…");
             LocalModelTranslator probe=new LocalModelTranslator(getApplicationContext(),ui);long t=android.os.SystemClock.elapsedRealtime();
             probe.translate("Hello, how are you?","英语",TargetLanguage.selected(prefs),new AiTranslator.Callback(){public void success(String value){testingLocal=false;testLocal.setEnabled(true);localResult.setText(getString(R.string.local_test_success,android.os.SystemClock.elapsedRealtime()-t,value));probe.close();}public void failure(Exception error){testingLocal=false;testLocal.setEnabled(true);localResult.setText(error.getMessage());probe.close();}});
+        });
+        Button dialogTest=button("测试模型对话能力",false);local.addView(dialogTest);
+        dialogTest.setOnClickListener(v->{
+            LocalModels.Entry entry=LocalModels.selected(this);if(entry==null||locked()||LocalInference.busy())return;
+            testingLocal=true;dialogTest.setEnabled(false);localResult.setText("正在进行本机模型能力测试…");
+            LocalModels.markChat(this,entry,false);LocalInference.WORKER.execute(()->{
+                LocalChatModel probe=new LocalChatModel(getApplicationContext(),entry.file);boolean success=false;
+                try{long t=android.os.SystemClock.elapsedRealtime();String answer=probe.generate(java.util.Collections.emptyList(),"Please reply with exactly the word MUYI_OK.",()->false,value->{});success=answer!=null&&answer.toUpperCase(java.util.Locale.ROOT).contains("MUYI_OK");Diagnostics.record(this,success?"MODEL_READY":"CHAT_TEST_FAILED",android.os.SystemClock.elapsedRealtime()-t);}
+                catch(Exception|LinkageError|OutOfMemoryError ex){Diagnostics.record(this,"CHAT_TEST_FAILED");}finally{probe.release();}
+                final boolean passed=success;LocalModels.markChat(this,entry,passed);ui.post(()->{testingLocal=false;if(!isDestroyed()){dialogTest.setEnabled(true);localResult.setText(passed?"模型测试通过":"模型未通过对话测试");}});
+            });
         });
         importFile.setOnClickListener(v->{if(locked()){Toast.makeText(this,"请先停止翻译",Toast.LENGTH_SHORT).show();return;}new AlertDialog.Builder(this).setTitle("导入本地模型？")
             .setMessage("本地生成式翻译会增加 CPU/GPU 和内存负载，大模型可能显著增加耗电、发热和存储占用。较长时间翻译时建议优先使用 Google ML Kit，或者降低扫描频率。导入后可随时切回其他引擎。")
@@ -1370,14 +1728,14 @@ public final class MainActivity extends AppCompatActivity {
                 saveApiProfile(providerIndex());
                 SharedPreferences.Editor edit=prefs.edit().putInt("api_preset",i);
                 for(String prefix:new String[]{"ai_","api_profile_"+i+"_"})edit.putString(prefix+"endpoint",dest).putString(prefix+"model",name).putString(prefix+"key",sealed);
-                edit.apply();apiPage();
+                edit.apply();navigateBack();
             }).show();
         });
         if(!stored.isEmpty()){
             Button delete=button("删除已保存的密钥",false);api.addView(delete);
             delete.setOnClickListener(v->secureDialog().setTitle("删除 "+providerNames[i]+" 的密钥？").setMessage("删除后需重新输入。其他服务商不受影响。").setNegativeButton("取消",null).setPositiveButton("确认删除",(d,w)->{
                 if(locked())return;
-                SharedPreferences.Editor edit=prefs.edit().remove("api_profile_"+i+"_key");if(i==providerIndex())edit.remove("ai_key");edit.apply();apiPage();
+                SharedPreferences.Editor edit=prefs.edit().remove("api_profile_"+i+"_key");if(i==providerIndex())edit.remove("ai_key");edit.apply();navigateBack();
             }).show());
         }
         api.addView(text("模型名称为示例，可自行修改。默认不请求思考，不提供联网工具；服务商实际支持的思考参数各不相同。",12,muted,false));
@@ -1400,7 +1758,14 @@ public final class MainActivity extends AppCompatActivity {
         host.addView(field,new LinearLayout.LayoutParams(-1,dp(48)));gap(host,12);
         return field;
     }
-    private void navigateBack(){if(currentPage==API_EDIT)apiPage();else if(currentPage>SETTINGS&&currentPage!=WELCOME)showPage(detailReturnPage);else if(currentPage!=HOME)showHome();}
+    private void navigateBack(){
+        if(currentPage==LOCAL_CHAT||currentPage==DIAGNOSTICS){showHome();return;}
+        if(currentPage>SETTINGS&&currentPage!=WELCOME){
+            int destination=backPages.isEmpty()?(currentPage==API_EDIT?API_LIST:detailReturnPage):backPages.removeLast();
+            poppingPage=true;try{showPage(destination);}finally{poppingPage=false;}return;
+        }
+        if(currentPage!=HOME)showHome();
+    }
     @Override public void onBackPressed(){if(currentPage==WELCOME){if(importingBackground)return;if(welcomeStep>0)setWelcomeStep(welcomeStep-1);else super.onBackPressed();return;}if(optionLayer!=null||optionWaiting){closeOptions(true,null);return;}if(drawerLayer!=null){closeDrawer(null);return;}if(currentPage!=HOME)navigateBack();else super.onBackPressed();}
 
     private RadioGroup addOptions(LinearLayout host, String key, String[] options, int defaultIndex) {
@@ -1463,7 +1828,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == AUDIO) { if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)begin();else setStatus("系统语音识别未授权");return; }
+        if (request == AUDIO) { if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)begin();else {Diagnostics.record(this,"AUDIO_DENIED");setStatus("语音识别未授权");}return; }
         if (request == NOTIFY) beginAfterNotify();
     }
     private void beginAfterNotify(){if(!locked())prepareModel();}
@@ -1502,7 +1867,13 @@ public final class MainActivity extends AppCompatActivity {
         if (prepareTranslator != null) { prepareTranslator.close(); prepareTranslator = null; }
         refreshState();
     }
+    private CapturePlan pendingCapture;
+    private CapturePlan capturePlan(){return new CapturePlan(prefs.getBoolean("screen_enabled",true),SourceLanguage.selected(prefs).supportsVoice()&&prefs.getBoolean("voice_enabled",false),prefs.getBoolean("audio_microphone",false));}
     private void requestCapture() {
+        if(!resumed)return;
+        pendingCapture=capturePlan();
+        if(!pendingCapture.valid()){setStatus("请选择一种翻译模式");return;}
+        if(!pendingCapture.needsProjection()){launchCapture(pendingCapture,RESULT_CANCELED,null);pendingCapture=null;return;}
         try {
             MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             askingCapture = true;
@@ -1516,6 +1887,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==EXPORT_LOG&&result==RESULT_OK&&data!=null&&data.getData()!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException();out.write(Diagnostics.read(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));Toast.makeText(this,"已导出",Toast.LENGTH_SHORT).show();}catch(IOException e){Toast.makeText(this,"导出失败",Toast.LENGTH_SHORT).show();}return;}
         if(request==IMPORT_BACKGROUND&&result==RESULT_OK&&data!=null&&data.getData()!=null){importBackground(data.getData());return;}
         if(request==IMPORT_MODEL&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             if(locked())return;importing=true;Uri uri=data.getData();
@@ -1530,7 +1902,7 @@ public final class MainActivity extends AppCompatActivity {
                     if(count<=1024*1024)throw new IOException("模型文件过小");out.flush();
                     if(!tmp.renameTo(dest))throw new IOException("保存失败");
                     prefs.edit().putString("model_name_"+id,label).putString(LocalModels.SELECTED,id).apply();
-                    ui.post(()->{importing=false;Toast.makeText(this,"模型已导入",Toast.LENGTH_LONG).show();if(!isDestroyed())showPage(currentPage);});
+                    ui.post(()->{importing=false;Toast.makeText(this,"模型已导入",Toast.LENGTH_LONG).show();if(!isDestroyed()&&currentPage!=LOCAL_CHAT)showPage(currentPage);});
                 }catch(Exception e){tmp.delete();ui.post(()->{importing=false;Toast.makeText(this,"导入失败："+e.getMessage(),Toast.LENGTH_LONG).show();});}
             },"local-model-import").start();return;
         }
@@ -1540,26 +1912,24 @@ public final class MainActivity extends AppCompatActivity {
             askingCapture = false;
             if (result != RESULT_OK || data == null) {
                 refreshState();
-                setStatus("你未授权屏幕读取");
+                pendingCapture=null;Diagnostics.record(this,"PROJECTION_DENIED");setStatus("你未授权系统共享");
                 return;
             }
             if (!Settings.canDrawOverlays(this)) {
                 setStatus("悬浮窗权限已关闭");
                 return;
             }
-            Intent service = new Intent(this, CaptureService.class)
-                    .putExtra("projectionCode", result)
-                    .putExtra("projectionData", data);
-            try {
-                starting=true;startForegroundService(service);ui.postDelayed(()->{starting=false;refreshState();},3500);
-                idleStatus="";setText(status,"正在启动…");
-                // Keep this activity available; the user can immediately switch to the desired app.
-            } catch (Exception e) {
-                starting=false;setStatus("启动失败，请重新授权后重试");
-            }
+            CapturePlan plan=pendingCapture;pendingCapture=null;
+            if(plan==null){setStatus("请重新选择翻译模式");return;}
+            launchCapture(plan,result,data);
         }
     }
-    private void setText(TextView target,String value){if(target!=null&&!value.contentEquals(target.getText())){target.setText(value);if(navigation!=null)navigation.refresh();}}
+    private void launchCapture(CapturePlan plan,int result,Intent data){
+        Intent service=new Intent(this,CaptureService.class).putExtra("screen",plan.screen).putExtra("voice",plan.voice).putExtra("microphone",plan.microphone).putExtra("projectionCode",result).putExtra("projectionData",data);
+        try{starting=true;startForegroundService(service);ui.postDelayed(()->{starting=false;refreshState();},3500);idleStatus="";setText(status,"正在启动…");}
+        catch(Exception e){starting=false;Diagnostics.record(this,"CAPTURE_START_FAILED");setStatus("启动失败，请检查权限后重试");}
+    }
+    private void setText(TextView target,String value){if(target!=null&&!value.contentEquals(target.getText())){target.setText(value);}}
     private void setStatus(String value){idleStatus=value;setText(status,value);}
     private void refreshState() {
         boolean running=CaptureService.running;if(running){starting=false;idleStatus="";}
@@ -1568,6 +1938,8 @@ public final class MainActivity extends AppCompatActivity {
         if(screenResult!=null)setText(screenResult,currentPage==HOME?(CaptureService.latestTranslation.isEmpty()?"":CaptureService.latestTranslation):(CaptureService.latestScreenTranslation.isEmpty()?"等待屏幕译文":CaptureService.latestScreenTranslation));
         if(voiceResult!=null)setText(voiceResult,CaptureService.latestVoiceTranslation.isEmpty()?"等待语音译文":CaptureService.latestVoiceTranslation);
         if(start!=null){boolean canStop=running||starting;setText(start,canStop?"停止翻译":"开始翻译");start.setEnabled(canStop||!busy);}
+        if(modeGroup!=null){for(int i=0;i<modeGroup.getChildCount();i++)modeGroup.getChildAt(i).setEnabled(!busy&&(i==0||SourceLanguage.selected(prefs).supportsVoice()));}
+        enableChoices(audioSourceGroup,!busy);
         if(screenMode!=null)screenMode.setEnabled(!busy);
         if(voiceMode!=null)voiceMode.setEnabled(!busy&&SourceLanguage.selected(prefs).supportsVoice());
         if(engineGroup!=null)for(int i=0;i<engineGroup.getChildCount();i++)engineGroup.getChildAt(i).setEnabled(!busy);
@@ -1583,8 +1955,13 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; ui.removeCallbacks(refresh); ui.post(refresh);
     }
-    @Override protected void onPause() { if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
+    @Override protected void onPause() { if(tts!=null)tts.stop();chatTaps.reset();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
+    @Override protected void onStop() {
+        if(chatPage!=null)chatPage.session.suspend();
+        super.onStop();
+    }
     @Override protected void onDestroy() {
+        if(tts!=null){tts.close();tts=null;}
         if(pageTransition!=null)pageTransition.finish();
         ui.removeCallbacks(refresh);++blurGeneration;if(blurJob!=null)blurJob.cancel(true);wallpaperWorker.shutdownNow();
         detachHomeOverlay();closeManualEngines();

@@ -11,7 +11,7 @@ import java.net.*;
 import java.util.zip.*;
 import java.util.function.Consumer;
 
-/** Captures only playback explicitly permitted by Android, never the microphone. */
+/** Captures the explicitly selected microphone or permitted playback source. */
 final class PlaybackSpeech implements AutoCloseable {
     private volatile boolean stopped;
     private volatile AudioRecord record;
@@ -87,13 +87,13 @@ final class PlaybackSpeech implements AutoCloseable {
         }
         if(!file.delete())throw new IOException("无法清理不完整的模型");
     }
-    void start(Context context, MediaProjection projection, SourceLanguage language, Consumer<String> result, Consumer<String> error) {
+    void start(Context context, MediaProjection projection, boolean microphone, SourceLanguage language, Consumer<String> result, Consumer<String> error) {
         if (!ready(context,language)) { error.accept("请先在设置下载"+language.nameChinese+"语音模型"); return; }
         final File path=modelDir(context,language);
         thread=new Thread(() -> {
             try (Model model = new Model(path.getAbsolutePath()); Recognizer recognizer = new Recognizer(model,16000.0f)) {
                 if (stopped) return;
-                AudioPlaybackCaptureConfiguration config=new AudioPlaybackCaptureConfiguration.Builder(projection)
+                AudioPlaybackCaptureConfiguration config=microphone?null:new AudioPlaybackCaptureConfiguration.Builder(projection)
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
                     .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
@@ -101,8 +101,9 @@ final class PlaybackSpeech implements AutoCloseable {
                 if(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
                     if(!stopped)error.accept("系统音频权限已撤销，请重新授权");return;
                 }
-                AudioRecord local=new AudioRecord.Builder().setAudioPlaybackCaptureConfig(config)
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                AudioRecord.Builder builder=new AudioRecord.Builder();
+                if(microphone)builder.setAudioSource(MediaRecorder.AudioSource.MIC);else builder.setAudioPlaybackCaptureConfig(config);
+                AudioRecord local=builder.setAudioFormat(new AudioFormat.Builder().setSampleRate(16000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
                     .setBufferSizeInBytes(buffer).build();
                 record=local;
                 try {
@@ -112,7 +113,7 @@ final class PlaybackSpeech implements AutoCloseable {
                     int chunks=0;
                     while (!stopped) {
                         int n=local.read(samples,0,samples.length);
-                        if(n<=0) { if (!stopped) error.accept("内部音频读取失败"); break; }
+                        if(n<=0) { if (!stopped) error.accept("音频读取失败"); break; }
                         boolean complete=recognizer.acceptWaveForm(samples,n);
                         if (complete || ++chunks>=64) {
                             String json=complete?recognizer.getResult():recognizer.getFinalResult();

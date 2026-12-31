@@ -8,8 +8,8 @@ public class ChangeHistorySmoke {
     public static void main(String[] args)throws Exception {
         List<ChangeHistory.Entry> entries;
         try(var r=Files.newBufferedReader(Path.of("app/src/main/assets/changelog.txt"))){entries=ChangeHistory.read(r);}
-        check(entries.size()==29);
-        check(entries.get(0).title.startsWith("2.0.1 ·"));
+        check(entries.size()==31);
+        check(entries.get(0).title.startsWith("2.1.1 ·"));
         check(entries.get(entries.size()-1).title.startsWith("1.1 ·"));
         check(entries.stream().noneMatch(e->e.details.isBlank()));
         List<ChangeHistory.Entry> sample=ChangeHistory.read(new StringReader("ignored\n1.4.7.2 · Latest\nLine 1\n\nLine 2\n1.4.7.1 · Earlier\nDetails\n"));

@@ -36,7 +36,7 @@ public final class CaptureService extends Service {
     private HandlerThread captureThread;
     private Handler capture;
     private volatile boolean ended, modelReady;
-    private boolean screenEnabled;
+    private boolean screenEnabled, voiceEnabled, microphone;
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
@@ -64,7 +64,7 @@ public final class CaptureService extends Service {
         if ((SourceLanguage.PREF.equals(key)||TargetLanguage.PREF.equals(key)) && running && !ended) scheduleLanguageSwitch();
         if (key != null && key.startsWith("overlay_") && running && !ended) main.post(this::applyOverlayPosition);
         if ("voice_enabled".equals(key) && running && !ended) main.post(() -> {
-            if (prefs.getBoolean("voice_enabled", false)) startVoiceRecognition(); else stopVoiceRecognition();
+            if (voiceEnabled && prefs.getBoolean("voice_enabled", false)) startVoiceRecognition(); else stopVoiceRecognition();
         });
     };
     private final Runnable applyLanguage = new Runnable() {
@@ -130,25 +130,28 @@ public final class CaptureService extends Service {
         Intent token = Build.VERSION.SDK_INT >= 33
                 ? intent.getParcelableExtra("projectionData", Intent.class)
                 : intent.getParcelableExtra("projectionData");
-        if (token == null || code != Activity.RESULT_OK) {
+        CapturePlan plan=new CapturePlan(intent.getBooleanExtra("screen",true),intent.getBooleanExtra("voice",false),intent.getBooleanExtra("microphone",false));
+        if(!plan.valid() || (plan.voice && !SourceLanguage.selected(prefs).supportsVoice())) {terminate("未选择有效翻译模式");return START_NOT_STICKY;}
+        if(plan.voice && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){terminate("音频权限未授权");return START_NOT_STICKY;}
+        if (plan.needsProjection() && (token == null || code != Activity.RESULT_OK)) {
             terminate("未获得录屏授权");
             return START_NOT_STICKY;
         }
         try {
             createChannel();
-            Notification n = notification("正在初始化屏幕翻译");
-            startForeground(NOTICE,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-            screenEnabled=prefs.getBoolean("screen_enabled",true);
-            if(!screenEnabled&&(!SourceLanguage.selected(prefs).supportsVoice()||!prefs.getBoolean("voice_enabled",false))){terminate("未选择翻译方式");return START_NOT_STICKY;}
-            running = true;
+            Notification n = notification("正在初始化翻译");
+            int type=plan.needsProjection()?ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION:0;
+            if(plan.microphone && Build.VERSION.SDK_INT>=30)type|=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            startForeground(NOTICE,n,type);
+            screenEnabled=plan.screen;voiceEnabled=plan.voice;microphone=plan.microphone;
+            running = true;Diagnostics.record(this,"CAPTURE_STARTED");
             status = "正在初始化翻译";
-            captureThread = new HandlerThread("screenlingo-capture", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            if(plan.needsProjection()){captureThread = new HandlerThread("screenlingo-capture", android.os.Process.THREAD_PRIORITY_BACKGROUND);
             captureThread.start();
-            capture = new Handler(captureThread.getLooper());
+            capture = new Handler(captureThread.getLooper());}
             createOverlay();
-            aiTranslator = new AiTranslator(main);
-            localModel = new LocalModelTranslator(this,main);
-            MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+
+            if(plan.needsProjection()){MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             projection = manager.getMediaProjection(code, token);
             if (projection == null) throw new IllegalStateException("MediaProjection unavailable");
             projection.registerCallback(projectionCallback, capture);
@@ -160,10 +163,11 @@ public final class CaptureService extends Service {
                     main.post(() -> terminate("屏幕捕获启动失败，请重新授权"));
                 }
             });
+            }
             prefs.registerOnSharedPreferenceChangeListener(languageListener);
             scheduleLanguageSwitch();
         } catch (Exception e) {
-            terminate("启动失败，请检查权限后重试");
+            Diagnostics.record(this,"CAPTURE_START_FAILED");terminate("启动失败，请检查权限后重试");
         }
         return START_NOT_STICKY;
     }
@@ -207,15 +211,15 @@ public final class CaptureService extends Service {
                 .addOnSuccessListener(unused -> {
                     if (ended||epoch!=modelEpoch)return;
                     mlReady=true;activateLanguage(selected,epoch);
-                }).addOnFailureListener(e->{if(!ended&&epoch==modelEpoch)terminate(selected.nameChinese+"模型准备失败，请检查网络后重试");});
+                }).addOnFailureListener(e->{if(!ended&&epoch==modelEpoch){Diagnostics.record(this,"MODEL_LOAD_FAILED");terminate(selected.nameChinese+"模型准备失败，请检查网络后重试");}});
     }
     private void activateLanguage(SourceLanguage selected,long epoch){
         if(ended||epoch!=modelEpoch)return;
-        modelReady=true;
-        status="翻译运行中 · "+(screenEnabled?"等待"+selected.scriptChinese:"等待系统语音");
+        modelReady=true;Diagnostics.record(this,"MODEL_READY");
+        status="翻译运行中 · "+(screenEnabled?"等待"+selected.scriptChinese:"等待语音");
         updateNotice(selected.nameChinese+" → "+activeTarget.label+" · 点击停止可结束");
-        show("正在识别"+(screenEnabled?selected.scriptChinese:"系统语音")+"…");
-        if(prefs.getBoolean("voice_enabled",false))startVoiceRecognition();
+        show("正在识别"+(screenEnabled?selected.scriptChinese:"语音")+"…");
+        if(voiceEnabled)startVoiceRecognition();
         main.postDelayed(()->{if(!ended&&epoch==modelEpoch&&lastTranslated.isEmpty())hideOverlay();},1800);
     }
 
@@ -403,6 +407,7 @@ public final class CaptureService extends Service {
                         handleRecognized(result);
                     })
                     .addOnFailureListener(e -> {
+                        Diagnostics.record(this,"OCR_FAILED");
                         busy.set(false);
                         if (!ended && modelReady) {
                             lastSource = "";
@@ -456,7 +461,7 @@ public final class CaptureService extends Service {
         final long epoch=modelEpoch,frameEpoch=captureEpoch;
         translateWithEngine(source,new AiTranslator.Callback(){
             public void success(String value){if(!ended&&modelReady&&epoch==modelEpoch&&frameEpoch==captureEpoch){recent.put(source,value);publish(source,value);}if(releaseBusy)busy.set(false);}
-            public void failure(Exception error){if(!ended&&epoch==modelEpoch&&frameEpoch==captureEpoch){status="翻译运行中 · "+error.getMessage();updateNotice(status);hideOverlay();}if(releaseBusy)busy.set(false);}
+            public void failure(Exception error){Diagnostics.record(CaptureService.this,"TRANSLATION_FAILED");if(!ended&&epoch==modelEpoch&&frameEpoch==captureEpoch){status="翻译运行中 · "+error.getMessage();updateNotice(status);hideOverlay();}if(releaseBusy)busy.set(false);}
         });
     }
     private void translateWithEngine(String source,AiTranslator.Callback cb){
@@ -464,22 +469,24 @@ public final class CaptureService extends Service {
         if(prefs.getBoolean("ai_enabled",false)){
             String key=ApiKeys.read(prefs.getString("ai_key",""));
             if(key.trim().isEmpty()){cb.failure(new IllegalStateException("API Key 未配置"));return;}
+            if(aiTranslator==null)aiTranslator=new AiTranslator(main);
             aiTranslator.translate(source,activeLanguage.nameChinese,prefs.getString("ai_endpoint",""),key,prefs.getString("ai_model","gpt-4o-mini"),false,false,activeTarget,cb);
         }else if(prefs.getBoolean("local_llm",false)){
+            if(localModel==null)localModel=new LocalModelTranslator(this,main);
             localModel.translate(source,activeLanguage.nameChinese,activeTarget,cb);
         }else if(mlReady){
             try{TargetLanguage target=activeTarget;translator.translate(source).addOnSuccessListener(value->{try{cb.success(target.convert(value));}catch(Exception e){cb.failure(new IllegalStateException("中文转换失败",e));}}).addOnFailureListener(cb::failure);}catch(Exception e){cb.failure(e);}
         }else cb.failure(new IllegalStateException("请重新启动翻译以准备模型"));
     }
     private void startVoiceRecognition(){
-        if(ended||!modelReady||!activeLanguage.supportsVoice()||!prefs.getBoolean("voice_enabled",false)||projection==null)return;
+        if(ended||!modelReady||!voiceEnabled||!activeLanguage.supportsVoice()||(!microphone&&projection==null))return;
         stopVoiceRecognition();
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             updateNotice("系统音频识别未授权，请重新启动");return;
         }
         final PlaybackSpeech speech=new PlaybackSpeech();playbackSpeech=speech;
-        speech.start(this,projection,activeLanguage,text->main.post(()->{if(playbackSpeech==speech&&!ended)translateVoice(text);}),
-            error->main.post(()->{if(playbackSpeech==speech&&!ended){updateNotice(error);status="翻译运行中 · "+error;}}));
+        speech.start(this,projection,microphone,activeLanguage,text->main.post(()->{if(playbackSpeech==speech&&!ended)translateVoice(text);}),
+            error->main.post(()->{if(playbackSpeech==speech&&!ended){Diagnostics.record(this,"ASR_FAILED");updateNotice(error);status="翻译运行中 · "+error;}}));
     }
     private void translateVoice(String source){
         if(voiceBusy||ended||!modelReady||source.trim().isEmpty())return;
@@ -492,7 +499,7 @@ public final class CaptureService extends Service {
                 final long subtitle=++subtitleGeneration;
                 main.postDelayed(()->{if(ended||subtitle!=subtitleGeneration)return;voiceText="";latestVoiceTranslation="";latestTranslation=latestScreenTranslation;if(displayedScreenText.isEmpty())hideOverlay();else show(displayedScreenText);},6500);
             }
-            public void failure(Exception error){if(ended||epoch!=modelEpoch||generation!=voiceGeneration)return;voiceBusy=false;updateNotice("语音翻译失败："+error.getMessage());}
+            public void failure(Exception error){Diagnostics.record(CaptureService.this,"TRANSLATION_FAILED");if(ended||epoch!=modelEpoch||generation!=voiceGeneration)return;voiceBusy=false;updateNotice("语音翻译失败："+error.getMessage());}
         });
     }
     private void stopVoiceRecognition(){
@@ -566,6 +573,7 @@ public final class CaptureService extends Service {
         stopSelf();
     }
     @Override public void onDestroy() {
+        Diagnostics.record(this,"CAPTURE_STOPPED");
         ended = true;
         running = false;
         modelReady = false;

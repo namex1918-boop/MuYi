@@ -44,9 +44,15 @@ final class LocalModels {
         if(e==null||!e.file.isFile())return false;
         prefs(c).edit().putString(SELECTED,e.id).apply();return true;
     }
+    static String fingerprint(Entry e){return e.id+":"+e.file.length()+":"+e.file.lastModified();}
+    static boolean chatVerified(Context c,Entry e){return e!=null&&e.file.isFile()&&fingerprint(e).equals(prefs(c).getString("chat_verified_"+e.id,""));}
+    static void markChat(Context c,Entry e,boolean passed){if(e!=null){SharedPreferences.Editor edit=prefs(c).edit();if(passed&&e.file.isFile())edit.putString("chat_verified_"+e.id,fingerprint(e));else edit.remove("chat_verified_"+e.id);edit.apply();}}
     static boolean remove(Context c,Entry e) {
-        if(e==null||!e.file.delete())return false;
-        prefs(c).edit().remove("model_name_"+e.id).apply();
+        if(e==null||LocalInference.busy()||!e.file.delete())return false;
+        SharedPreferences prefs=prefs(c);
+        SharedPreferences.Editor edit=prefs.edit().remove("model_name_"+e.id).remove("chat_verified_"+e.id);
+        if(e.id.equals(prefs.getString(SELECTED,LEGACY)))edit.remove(SELECTED);
+        edit.apply();
         return true;
     }
 }

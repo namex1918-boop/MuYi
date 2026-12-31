@@ -25,10 +25,11 @@ final class TranslationHistory {
         int n=v.codePointCount(0,v.length());
         return n>32?v.substring(0,v.offsetByCodePoints(0,32))+"…":v;
     }
-    void append(String original,String result){
+    void append(String original,String result){append(original,result,-1,-1);}
+    void append(String original,String result,int source,int target){
         Session s=current();
         if(s==null){s=new Session(UUID.randomUUID().toString(),title(result));active=s.id;}
-        s.rows.add(new String[]{limit(original,3000),limit(result,12000)});
+        s.rows.add(new String[]{limit(original,3000),limit(result,12000),String.valueOf(source),String.valueOf(target)});
         while(s.rows.size()>ROWS)s.rows.remove(0);
         sessions.remove(s);sessions.add(0,s);
         while(sessions.size()>LIMIT)sessions.remove(sessions.size()-1);
@@ -50,8 +51,8 @@ final class TranslationHistory {
     void save(File file)throws IOException{
         File tmp=new File(file.getParentFile(),file.getName()+".tmp");
         try(FileOutputStream raw=new FileOutputStream(tmp);DataOutputStream out=new DataOutputStream(new BufferedOutputStream(raw))){
-            out.writeInt(0x4d594831);put(out,active);out.writeInt(sessions.size());
-            for(Session s:sessions){put(out,s.id);put(out,s.title);out.writeInt(s.rows.size());for(String[] row:s.rows){put(out,row[0]);put(out,row[1]);}}
+            out.writeInt(0x4d594832);put(out,active);out.writeInt(sessions.size());
+            for(Session s:sessions){put(out,s.id);put(out,s.title);out.writeInt(s.rows.size());for(String[] row:s.rows){put(out,row[0]);put(out,row[1]);put(out,row.length>=4?row[2]:"-1");put(out,row.length>=4?row[3]:"-1");}}
             out.flush();raw.getFD().sync();
         }
         try{Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);}
@@ -61,9 +62,9 @@ final class TranslationHistory {
         TranslationHistory h=new TranslationHistory();if(!file.exists())return h;
         if(file.length()>4_000_000)throw new IOException("history size");
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
-            if(in.readInt()!=0x4d594831)throw new IOException("history format");
+            int version=in.readInt();if(version!=0x4d594831&&version!=0x4d594832)throw new IOException("history format");
             h.active=get(in,128);int n=in.readInt();if(n<0||n>LIMIT)throw new IOException("session count");
-            for(int i=0;i<n;i++){Session s=new Session(get(in,128),get(in,256));int count=in.readInt();if(count<1||count>ROWS)throw new IOException("row count");for(int j=0;j<count;j++)s.rows.add(new String[]{get(in,12000),get(in,48000)});h.sessions.add(s);}
+            for(int i=0;i<n;i++){Session s=new Session(get(in,128),get(in,256));int count=in.readInt();if(count<1||count>ROWS)throw new IOException("row count");for(int j=0;j<count;j++)s.rows.add(version==0x4d594832?new String[]{get(in,12000),get(in,48000),get(in,8),get(in,8)}:new String[]{get(in,12000),get(in,48000),"-1","-1"});h.sessions.add(s);}
             if(h.current()==null)h.fresh();
         }
         return h;

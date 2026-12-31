@@ -2,9 +2,19 @@ package com.mark.screenlingo;
 import java.nio.file.Files;
 public class TranslationHistorySmoke {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
+    static void write(java.io.DataOutputStream out,String s)throws Exception{byte[] b=s.getBytes(java.nio.charset.StandardCharsets.UTF_8);out.writeInt(b.length);out.write(b);}
     public static void main(String[] args)throws Exception{
         var dir=Files.createTempDirectory("muyi-history");var file=dir.resolve("h").toFile();
         var h=TranslationHistory.load(file);check(h.sessions.isEmpty());
+        // Verify the previous shipping binary format is readable without losing history.
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(0x4d594831);
+            write(out,"old");out.writeInt(1);write(out,"old");write(out,"旧译文");out.writeInt(1);write(out,"old text");write(out,"旧译文");
+        }
+        var migrated=TranslationHistory.load(file);
+        check(migrated.current().rows.get(0)[0].equals("old text")&&migrated.current().rows.get(0)[2].equals("-1"));
+        migrated.append("Guten Tag","你好",2,0);migrated.save(file);migrated=TranslationHistory.load(file);
+        check(migrated.current().rows.get(1)[2].equals("2")&&migrated.current().rows.get(1)[3].equals("0"));
         h.append("hello","你好");String first=h.active;
         h.append("world","世界");check(h.sessions.size()==1&&h.current().title.equals("你好")&&h.current().rows.size()==2);
         h.fresh();h.append("hi","第二次");String second=h.active;check(h.sessions.get(0).id.equals(second));

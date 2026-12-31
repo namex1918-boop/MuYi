@@ -9,15 +9,15 @@ assert 'backdropHost.addView(shellColumn,new FrameLayout.LayoutParams(-1,-1))' i
 assert 'body.setBackground(backgroundDrawable())' not in activity
 assert 'root.setBackground(backgroundDrawable())' not in activity
 assert 'preview.setBackground(backgroundDrawable())' in activity # independent wallpaper thumbnail
-assert 'glass.setBackdropSource(backdropHost)' in nav
-assert 'root.addView(overlay,new FrameLayout.LayoutParams(-1,-1))' in nav
+assert 'glass.setBackdropSource(backdropHost)' in activity
+assert 'new BottomNavigationView' not in nav
 assert 'backdropHost.addView(overlay' not in nav
 assert 'glass.setEnableAdaptiveTint(true)' not in nav
 assert 'GlassMaterial.CLEAR' in nav and '0x4DFFFFFF' in nav
 assert 'drop.setEnableBackdropBlur(false)' in nav
-assert 'glass.setEnableDynamicBackground(true)' in nav
+assert 'glass.setEnableDynamicBackground(!reduced)' in activity
 page=activity.split('private void showTranslate()',1)[1].split('private void styleEngineRow',1)[0]
-assert page.index('addCaptureLanguageCard(content)') < page.index('start=button(') < page.index('翻译引擎') < page.index('识别选项')
+assert page.index('addCaptureLanguageCard(content)') < page.index('start=button(') < page.index('翻译引擎') < page.index('翻译模式')
 assert page.count('start=button(')==1 and 'stop=button(' not in page
 assert 'if(CaptureService.running||starting)' in page and 'stopService(new Intent(this,CaptureService.class))' in page
 assert 'if(!locked())begin()' in page
@@ -26,10 +26,10 @@ assert '管理本地模型' in page
 assert 'canStop||!busy' in activity
 print('PASS stationary wallpaper, separate glass capture plane, native engine rows, single action and unchanged privacy gates (source checks)')
 home=activity.split('private void showHome()',1)[1].split('private void requestOptions',1)[0]
-assert 'manualInput.setMaxLines(' in home
+assert 'attachComposer(manualInput,composerLanguage,manualButton,composerStatus,' in home and 'input.setMaxLines(' in home
 assert 'Screen translation' not in home
 assert 'root.addView(homeOverlay' in activity
-assert 'navigation.setHomeMode(true)' in activity
+assert 'new NavigationChrome(' not in activity
 assert 'root.addView(drawerLayer' in activity
 assert 'new ComposerContainer' in home
 assert 'Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL' in home

@@ -6,7 +6,7 @@ import org.json.JSONObject;
 
 /** Checks only the project's public GitHub release metadata; no keys or user content are sent. */
 final class ReleaseCheck {
-    static final String CURRENT="2.0.1";
+    static final String CURRENT="2.1.1";
     static final String REPO="https://github.com/namex1918-boop/MuYi";
     static final String RELEASES=REPO+"/releases";
     private static final String API="https://api.github.com/repos/namex1918-boop/MuYi/releases/latest";

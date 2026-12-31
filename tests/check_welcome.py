@@ -8,8 +8,8 @@ assert 'manualReady(manualEngine())' in s and 'if(!manualReady(engine))' in s
 manual=s.split('private void translateManual()',1)[1].split('private void closeManualEngines()',1)[0]
 assert 'downloadModelIfNeeded' not in manual
 assert 'R.drawable.ic_muyi_plus' in s and 'Button fresh=button' not in s
-assert 'composerActions.addView(composerLanguage' in s and 'composerEngine' not in s
-assert 'detail?R.drawable.ic_muyi_back' in s and 'showPage(detailReturnPage)' in s
+assert 'attachComposer(manualInput,composerLanguage,manualButton,composerStatus' in s and 'composerEngine' not in s
+assert 'detail?R.drawable.ic_muyi_back' in s and 'backPages.removeLast()' in s and 'showPage(destination)' in s
 assert 'addOfflineModelCard(content);gap(content,12);addAiSettings(content)' in s
 print('PASS three-step onboarding, explicit model downloads, no implicit home download, single language selector and return navigation')
 
