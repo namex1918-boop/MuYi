@@ -19,7 +19,8 @@ assert 'glass.setEnableDynamicBackground(!reduced)' in activity
 page=activity.split('private void showTranslate()',1)[1].split('private void styleEngineRow',1)[0]
 assert page.index('addCaptureLanguageCard(content)') < page.index('start=button(') < page.index('翻译引擎') < page.index('翻译模式')
 assert page.count('start=button(')==1 and 'stop=button(' not in page
-assert 'if(CaptureService.running||starting)' in page and 'stopService(new Intent(this,CaptureService.class))' in page
+assert 'if(CaptureService.running||starting)' in page and 'stopCapture();' in page
+assert 'stopService(new Intent(this, CaptureService.class))' in activity
 assert 'if(!locked())begin()' in page
 assert '"开启第三方 API？"' in page and 'g.check(200+selectedEngine())' in page
 assert '管理本地模型' in page

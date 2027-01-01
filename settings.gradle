@@ -3,7 +3,21 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral(); maven { url = uri("https://jitpack.io"); content { includeGroup("com.github.QWEA0") } } }
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io"); content { includeGroup("com.github.QWEA0") } }
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
+                    patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("com.k2fsa.sherpa", "sherpa-onnx-static-link-onnxruntime") }
+        }
+    }
 }
 rootProject.name = 'MuYi'
 include ':app'

@@ -1,0 +1,74 @@
+name: Sign MuYi ARM64 APK
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    steps:
+      - name: Require the configured signing environment
+        env:
+          RELEASE_SIGNING_ENABLED: ${{ vars.RELEASE_SIGNING_ENABLED }}
+        run: |
+          if [[ "$RELEASE_SIGNING_ENABLED" != true ]]; then
+            echo "::error::Enable the reviewed release-signing environment before running this workflow."
+            exit 1
+          fi
+      - name: Check out the dispatched commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Java 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check Android SDK on the hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          fi
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+      - name: Build and sign the release APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required signing secret: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/muyi-signing.XXXXXXXX")
+          export KEYSTORE_PATH
+          trap 'unlink -- "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          bash ./gradlew --no-daemon --no-configuration-cache --no-build-cache :app:assembleRelease -Parm64Only
+      - name: Verify APK certificate
+        shell: bash
+        run: |
+          bash scripts/verify-release-apk.sh \
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            app/build/outputs/apk/release/app-release.apk
+      - name: Upload the verified signed APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: MuYi-${{ github.sha }}-arm64-signed
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

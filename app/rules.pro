@@ -18,3 +18,5 @@
 -dontwarn java.awt.GraphicsEnvironment
 -dontwarn java.awt.HeadlessException
 -dontwarn java.awt.Window
+# sherpa-onnx JNI reads Kotlin configuration fields by their original names.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

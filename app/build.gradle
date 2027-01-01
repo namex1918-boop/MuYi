@@ -1,4 +1,20 @@
 plugins { id 'com.android.application' }
+
+def unsignedRelease = providers.gradleProperty('unsignedRelease').isPresent()
+def releaseSecrets = ['KEYSTORE_PATH', 'KEYSTORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']
+        .collectEntries { name -> [(name): providers.environmentVariable(name).orNull] }
+def hasReleaseSigning = releaseSecrets.values().every { it != null && !it.trim().isEmpty() }
+
+tasks.register('requireReleaseSigning') {
+    doLast {
+        if (!unsignedRelease && (!hasReleaseSigning || !file(releaseSecrets.KEYSTORE_PATH).isFile())) {
+            throw new GradleException('Release signing requires KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD. Use -PunsignedRelease for an explicitly unsigned build.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn 'requireReleaseSigning'
+}
 android {
     namespace 'com.mark.screenlingo'
     compileSdk 36
@@ -12,16 +28,23 @@ android {
         if (project.hasProperty('arm64Only')) { ndk { abiFilters 'arm64-v8a' } }
     }
     signingConfigs {
-        if (project.hasProperty('signingStore')) {
-            debug {
-                storeFile file(project.property('signingStore'))
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
+        if (!unsignedRelease && hasReleaseSigning) {
+            production {
+                storeFile file(releaseSecrets.KEYSTORE_PATH)
+                storePassword releaseSecrets.KEYSTORE_PASSWORD
+                keyAlias releaseSecrets.KEY_ALIAS
+                keyPassword releaseSecrets.KEY_PASSWORD
             }
         }
     }
-    buildTypes { release { signingConfig signingConfigs.debug; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'rules.pro' } }
+    buildTypes {
+        release {
+            signingConfig = !unsignedRelease && hasReleaseSigning ? signingConfigs.production : null
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'rules.pro'
+        }
+    }
     packagingOptions { jniLibs { useLegacyPackaging true }; dex { useLegacyPackaging true } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -39,6 +62,8 @@ dependencies {
     implementation 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.1.0'
     implementation 'com.github.QWEA0:liquidglass:v2.0.11'
     implementation 'com.alphacephei:vosk-android:0.3.75'
+    implementation 'com.k2fsa.sherpa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar'
+    implementation 'org.apache.commons:commons-compress:1.27.1'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.google.mediapipe:tasks-genai:0.10.27'
     implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'
