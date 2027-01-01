@@ -1,6 +1,6 @@
 # MuYi · 幕译
 
-Android 屏幕、系统语音和文本翻译工具。当前版本 **2.1.1**，支持 Android 10 及以上。本次提供 ARM64 安装包，保留包名 `com.mark.screenlingo`。
+Android 屏幕、系统语音和文本翻译工具。当前源码版本 **2.1.2**，支持 Android 10 及以上。构建目标为 ARM64，包名为 `com.mark.screenlingo`。
 
 [项目仓库](https://github.com/namex1918-boop/MuYi) · [GitHub 发行页](https://github.com/namex1918-boop/MuYi/releases)
 
@@ -69,6 +69,9 @@ for check in tests/check_*.py; do python3 "$check" || exit; done
 源码测试使用 JDK 和 Python 3。用真实模型及 Android 设备验收的步骤见 `RELEASE-CHECKLIST.md`。新增模型研究见 `MODEL-RESEARCH.md`，其中未集成方案不属于正式支持功能。
 
 ## 更新日志
+
+### 2.1.2 · 翻译稳定性与离线语音识别
+修复纯语音模式误启动屏幕识别的问题。保留 Vosk，并加入按需下载的 SenseVoice 离线语音识别，支持日语和英语。统一设置页的玻璃滑块，译文下方增加非中文原文朗读、原位重试和复制。按模型的 token 预算拆分本地翻译长句，改善译文截断与乱码；第三方翻译明确区分翻译任务和待译文字，识别常见原文回显并提示失败。
 
 ### 2.1.1 · 独立翻译模式与朗读
 拆分屏幕、纯语音与综合翻译，语音可选设备播放声音或麦克风。纯语音不执行 OCR，麦克风纯语音无需录屏授权。加入系统离线朗读、诊断日志、系统照片选择器，清理已停用底部导航，优化设置返回路径和按需初始化。
