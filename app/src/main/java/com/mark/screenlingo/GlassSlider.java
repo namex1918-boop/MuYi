@@ -3,9 +3,11 @@ package com.mark.screenlingo;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.Gravity;
@@ -28,13 +30,16 @@ final class GlassSlider extends FrameLayout {
     private final SeekBar input;
     private final int inset, width, height;
     private final boolean reduceTransparency;
+    private final int surfaceColor;
+    private final int[] lensLocation = new int[2], layerLocation = new int[2];
     private final SpringAnimation spring;
     private SeekBar.OnSeekBarChangeListener listener;
     private LiquidGlassView lens;
 
-    GlassSlider(Context context, String label, int activeColor, int inactiveColor, boolean reduceTransparency) {
+    GlassSlider(Context context, String label, int activeColor, int inactiveColor, int surfaceColor, boolean reduceTransparency) {
         super(context);
         this.reduceTransparency = reduceTransparency;
+        this.surfaceColor = surfaceColor | 0xff000000;
         inset = dp(26);
         width = dp(38);
         height = dp(24);
@@ -140,6 +145,7 @@ final class GlassSlider extends FrameLayout {
         if (lens != null) {
             lens.setX(x - lens.getLayoutParams().width / 2f);
             lens.setTranslationY(y - lens.getLayoutParams().height / 2f);
+            lens.invalidate();
         }
         track.invalidate();
     }
@@ -157,21 +163,53 @@ final class GlassSlider extends FrameLayout {
         lens.setCornerRadius(lensHeight / 2f);
         lens.setRefractionHeight(dp(6));
         lens.setEnableBackdropBlur(false);
+        lens.setEnableChromaticAberration(false);
+        lens.setEnableChromaticDispersion(true);
+        lens.setDispersionThickness(dp(3));
+        lens.setDispersionGain(1.5f);
+        lens.setGlobalDownsampleFactor(1f);
         lens.setEnableEdgeHighlight(true);
         lens.setEnableShadow(false);
         lens.setEnablePressEffect(false);
         lens.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addView(lens, indexOfChild(input), new FrameLayout.LayoutParams(lensWidth, lensHeight, Gravity.TOP | Gravity.START));
-        lens.setBackdropSource(track);
-        lens.setEnableDynamicBackground(true);
+        lens.setCustomBackdropCapture(this::captureLensBackdrop);
         positionThumb();
         whiteThumb.setVisibility(INVISIBLE);
     }
 
+    private Bitmap captureLensBackdrop(RectF bounds) {
+        LiquidGlassView currentLens = lens;
+        if (currentLens == null) return null;
+        Bitmap sample = Bitmap.createBitmap(Math.max(1, Math.round(bounds.width())),
+                Math.max(1, Math.round(bounds.height())), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sample);
+        // Transparent pixels outside the bare track were read as black by the lens.
+        // Sample the visible wallpaper and card backgrounds before drawing the track.
+        canvas.drawColor(surfaceColor);
+        currentLens.getLocationInWindow(lensLocation);
+        canvas.translate(-bounds.left - lensLocation[0], -bounds.top - lensLocation[1]);
+        drawAncestorBackgrounds(canvas, this);
+        track.getLocationInWindow(layerLocation);
+        canvas.translate(layerLocation[0], layerLocation[1]);
+        track.draw(canvas);
+        return sample;
+    }
+
+    private void drawAncestorBackgrounds(Canvas canvas, View view) {
+        if (view.getParent() instanceof View) drawAncestorBackgrounds(canvas, (View) view.getParent());
+        if (view.getBackground() == null) return;
+        view.getLocationInWindow(layerLocation);
+        int state = canvas.save();
+        canvas.translate(layerLocation[0], layerLocation[1]);
+        canvas.clipRect(0, 0, view.getWidth(), view.getHeight());
+        view.getBackground().draw(canvas);
+        canvas.restoreToCount(state);
+    }
+
     private void hideLens() {
         if (lens == null) return;
-        lens.setEnableDynamicBackground(false);
-        lens.setBackdropSource(null);
+
         removeView(lens);
         lens = null;
         boolean animate = isAttachedToWindow() && ValueAnimator.areAnimatorsEnabled();

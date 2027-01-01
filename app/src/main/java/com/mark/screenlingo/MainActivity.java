@@ -1439,7 +1439,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     private GlassSlider slider(String label) {
         int blue = getColor(R.color.mu_primary);
-        return new GlassSlider(this,label,blue,colorMix(cardColor,muted,.40f),
+        return new GlassSlider(this,label,blue,colorMix(cardColor,muted,.40f),cardColor,
                 prefs.getBoolean("glass_reduce_transparency",false));
     }
     private void showSettings(){

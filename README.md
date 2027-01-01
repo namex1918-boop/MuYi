@@ -59,10 +59,10 @@ Android 屏幕、系统语音和文本翻译工具。当前版本 **2.1.1**，�
 
 ```sh
 chmod +x gradlew
-./gradlew :app:assembleRelease :app:lintRelease -Parm64Only
+./gradlew :app:assembleRelease :app:lintRelease -Parm64Only -PunsignedRelease
 ```
 
-产物位于 `app/build/outputs/apk/release/app-release.apk`。本次测试包沿用历史调试签名。自行构建或 CI 的签名可能不同。正式分发前请规划长期签名，勿提交私钥。源码包含 JVM 测试和版本记录一致性检查，运行 `python3 tests/check_history.py` 可验证下方记录与应用内日志同步；`python3 tests/check_visual_structure.py` 检查 UI 结构。此次保留 targetSdk 35 和 ARM64 发行配置，以避免未验证的平台行为变化与安装包膨胀。
+未签名产物位于 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式签名参见 [签名与构建](RELEASE-SIGNING.md)。源码包含 JVM 测试和版本记录一致性检查，运行 `python3 tests/check_history.py` 可验证下方记录与应用内日志同步；`python3 tests/check_visual_structure.py` 检查 UI 结构。此次保留 targetSdk 35 和 ARM64 发行配置，以避免未验证的平台行为变化与安装包膨胀。
 
 源码测试使用 JDK 和 Python 3。用真实模型及 Android 设备验收的步骤见 `RELEASE-CHECKLIST.md`。新增模型研究见 `MODEL-RESEARCH.md`，其中未集成方案不属于正式支持功能。
 

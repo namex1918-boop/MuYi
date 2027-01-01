@@ -1,4 +1,4 @@
-name: Build MuYi APK
+name: Build MuYi unsigned APK
 
 on:
   push:
@@ -24,9 +24,9 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;35.0.0"
       - name: Build ARM64 optimized APK
-        run: chmod +x gradlew && ./gradlew --no-daemon :app:assembleRelease -Parm64Only
+        run: chmod +x gradlew && ./gradlew --no-daemon :app:assembleRelease -Parm64Only -PunsignedRelease
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MuYi-${{ github.sha }}-arm64
-          path: app/build/outputs/apk/release/app-release.apk
+          name: MuYi-${{ github.sha }}-arm64-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
