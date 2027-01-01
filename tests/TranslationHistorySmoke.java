@@ -19,7 +19,12 @@ public class TranslationHistorySmoke {
         h.append("world","世界");check(h.sessions.size()==1&&h.current().title.equals("你好")&&h.current().rows.size()==2);
         h.fresh();h.append("hi","第二次");String second=h.active;check(h.sessions.get(0).id.equals(second));
         h.open(first);h.append("again","再次");check(h.sessions.get(0).id.equals(first)&&h.current().title.equals("你好"));
+        String[] retry=h.current().rows.get(1);
+        check(h.replaceResult(retry,"重译",2,1));
+        check(h.current().rows.size()==3&&h.current().rows.get(1)==retry&&retry[0].equals("world"));
+        check(!h.replaceResult(new String[]{"world","世界","2","1"},"无效",2,1));
         h.save(file);h=TranslationHistory.load(file);check(h.active.equals(first)&&h.current().rows.size()==3&&h.sessions.size()==2);
+        check(h.current().rows.get(1)[1].equals("重译")&&h.current().rows.get(1)[2].equals("2")&&h.current().rows.get(1)[3].equals("1"));
         h.delete(first);check(h.current()==null&&h.sessions.size()==1);h.save(file);check(TranslationHistory.load(file).sessions.size()==1);
         for(int i=0;i<65;i++){h.fresh();h.append("test","测试");}check(h.sessions.size()==60);
         for(int i=0;i<35;i++)h.append("original","翻译");check(h.current().rows.size()==30);

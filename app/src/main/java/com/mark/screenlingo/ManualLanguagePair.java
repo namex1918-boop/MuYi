@@ -10,5 +10,25 @@ final class ManualLanguagePair {
     static boolean canSwap(int source,int target){return chinese(source)&&((source==TRADITIONAL&&target==0)||(source==SIMPLIFIED&&target==1));}
     static int swappedSource(int target){return target==0?SIMPLIFIED:TRADITIONAL;}
     static int swappedTarget(int source){return source==SIMPLIFIED?0:1;}
+    static int historySource(String[] row,int fallback){
+        int stored=storedIndex(row,2,SOURCES.length);
+        if(stored>=0)return stored;
+        // Old history rows lack a language. Kana is a stronger signal than Han alone.
+        if(row[0].codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
+                ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA))return 0;
+        if(row[0].codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN))return TRADITIONAL;
+        return source(fallback);
+    }
+    static int historyTarget(String[] row,int fallback){
+        int stored=storedIndex(row,3,2);
+        return stored>=0?stored:target(fallback);
+    }
+    private static int storedIndex(String[] row,int column,int maximum){
+        if(row.length<=column)return -1;
+        try{
+            int value=Integer.parseInt(row[column]);
+            return value>=0&&value<maximum?value:-1;
+        }catch(NumberFormatException ignored){return -1;}
+    }
     private ManualLanguagePair(){}
 }

@@ -4,7 +4,7 @@ welcome=s.split('private void showWelcome()',1)[1].split('private void editNickn
 assert '暂时跳过' not in welcome and '请输入昵称' in welcome and '下一步' in welcome
 assert 'addOfflineModelCard(content)' in welcome and '使用默认背景' in welcome and 'IMPORT_BACKGROUND' in welcome
 assert 'getDownloadedModels(TranslateRemoteModel.class)' in s and 'RemoteModelManager.getInstance().download' in s
-assert 'manualReady(manualEngine())' in s and 'if(!manualReady(engine))' in s
+assert 'manualReady(manualEngine())' in s and 'engine==0&&!offlineReady(sourceIndex)' in s
 manual=s.split('private void translateManual()',1)[1].split('private void closeManualEngines()',1)[0]
 assert 'downloadModelIfNeeded' not in manual
 assert 'R.drawable.ic_muyi_plus' in s and 'Button fresh=button' not in s

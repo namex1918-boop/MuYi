@@ -116,8 +116,7 @@ public final class MainActivity extends AppCompatActivity {
     private int optionGeneration;
     private boolean optionWaiting,optionClosing,optionRestoreIme,imeAnimating;
     private TranslationHistory history=new TranslationHistory();
-    private TextView pendingResultView,pendingSourceView;
-    private TranslationActivityIndicator pendingIndicator;
+    private String[] pendingRetry;
     private ComposerGlow composerGlow;
     private com.example.liquidglass.LiquidGlassView homeGlass,menuGlass;
     private androidx.core.graphics.Insets homeSafe=androidx.core.graphics.Insets.NONE,homeIme=androidx.core.graphics.Insets.NONE;
@@ -179,7 +178,7 @@ public final class MainActivity extends AppCompatActivity {
         if (scroll != null && settingsSurface(currentPage)) detailScroll.put(currentPage, scroll.getScrollY());
         int[] offsets = new int[SET_TTS + 1];
         for (int i = 0; i < offsets.length; i++) offsets[i] = detailScroll.get(i);
-        state.putIntArray("detail_scroll", offsets);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
+        state.putIntArray("detail_scroll", offsets);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy&&pendingRetry==null?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
     private File historyFile(){return new File(getFilesDir(),"translation_history.bin");}
     private void syncConversation(){conversation.clear();TranslationHistory.Session current=history.current();if(current!=null)conversation.addAll(current.rows);}
     private void saveHistory(){try{history.save(historyFile());}catch(IOException e){Toast.makeText(this,"历史保存失败，请检查存储空间",Toast.LENGTH_LONG).show();}}
@@ -436,7 +435,7 @@ public final class MainActivity extends AppCompatActivity {
         if(menuGlass!=null){menuGlass.setEnableDynamicBackground(false);menuGlass.setBackdropSource(null);}
         if(newChatGlass!=null){newChatGlass.setEnableDynamicBackground(false);newChatGlass.setBackdropSource(null);newChatGlass=null;}
         if(homeOverlay!=null&&root!=null)root.removeView(homeOverlay);
-        homeOverlay=null;homeGlass=null;menuGlass=null;composerGlow=null;chatStream=null;greeting=null;composerStatus=null;composerLanguage=null;pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
+        homeOverlay=null;homeGlass=null;menuGlass=null;composerGlow=null;chatStream=null;greeting=null;composerStatus=null;composerLanguage=null;
     }
     private void layoutHomeOverlay(){
         if(homeOverlay!=null)homeOverlay.setPadding(homeSafe.left,homeSafe.top,homeSafe.right,Math.max(homeSafe.bottom,homeIme.bottom));
@@ -671,13 +670,19 @@ public final class MainActivity extends AppCompatActivity {
     }
     private boolean manualReady(int engine){
         if(ManualLanguagePair.chinese(manualSource()))return true;
-        if(engine==0)return modelInventoryKnown&&!modelQueryInFlight&&OfflineModelCatalog.ready(installedPacks,manualSource());
+        if(engine==0)return offlineReady(manualSource());
         if(engine==1)return localAvailable;
         return apiAvailable;
     }
+    private boolean offlineReady(int source) {
+        return modelInventoryKnown&&!modelQueryInFlight&&OfflineModelCatalog.ready(installedPacks,source);
+    }
+    private String offlineUnavailable() {
+        return modelQueryInFlight?"正在检查离线模型":"当前语言包不可用，请在设置 → 本地模型下载";
+    }
     private String manualUnavailable(){
         if(manualReady(manualEngine()))return "";
-        if(manualEngine()==0)return modelQueryInFlight?"正在检查离线模型":"当前语言包不可用，请在设置 → 本地模型下载";
+        if(manualEngine()==0)return offlineUnavailable();
         return manualEngine()==1?"尚未导入本地模型":"尚未配置第三方 API";
     }
     private void showHome(){
@@ -1116,32 +1121,87 @@ public final class MainActivity extends AppCompatActivity {
         });}
         if(ManualLanguagePair.chinese(manualSource())){gap(list,8);TextView hint=text("繁简转换仍在设备本地完成。",12,muted,false);list.addView(hint);}
     }
-    private void renderConversation(){renderConversation(0);}
-    private void renderConversation(int animation){
-        if(chatStream==null)return;chatStream.removeAllViews();pendingResultView=null;pendingSourceView=null;pendingIndicator=null;
-        for(int i=0;i<conversation.size();i++){String[] pair=conversation.get(i);addConversationRow(pair[0],pair[1],animation==2&&i==conversation.size()-1?2:0);if(pair.length>=4){chatStream.getChildAt(chatStream.getChildCount()-2).setTag(pair[2]);chatStream.getChildAt(chatStream.getChildCount()-1).setTag(pair[3]);}}
-        if(manualBusy&&!pendingOriginal.isEmpty())addPendingRow(animation==1);
-        View welcome=page.findViewWithTag("welcome");if(welcome!=null)welcome.setVisibility(conversation.isEmpty()&&!manualBusy?View.VISIBLE:View.GONE);
-        if(!conversation.isEmpty()||manualBusy)scrollToChatEnd();
+    private void renderConversation(){renderConversation(true,false);}
+    private void renderConversation(boolean followLatest, boolean animateLatest) {
+        if(currentPage!=HOME||chatStream==null)return;
+        chatStream.removeAllViews();
+        for(int i=0;i<conversation.size();i++){
+            String[] pair=conversation.get(i);
+            addConversationRow(pair[0],pair[1],animateLatest&&i==conversation.size()-1?2:0);
+            addTranslationActions(pair);
+        }
+        if(manualBusy&&pendingRetry==null&&!pendingOriginal.isEmpty())addPendingRow(false);
+        View welcome=page.findViewWithTag("welcome");
+        if(welcome!=null)welcome.setVisibility(conversation.isEmpty()&&!manualBusy?View.VISIBLE:View.GONE);
+        if(followLatest&&(!conversation.isEmpty()||manualBusy))scrollToChatEnd();
     }
     private void addPendingRow(boolean animate){
-        if(chatStream==null)return;
+        if(currentPage!=HOME||chatStream==null)return;
         View welcome=page.findViewWithTag("welcome");if(welcome!=null)welcome.setVisibility(View.GONE);
         addConversationRow(pendingOriginal,"",animate?1:0);
-        pendingSourceView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-2);
-        pendingResultView=(TextView)chatStream.getChildAt(chatStream.getChildCount()-1);
-        pendingSourceView.setTag(String.valueOf(pendingSource));pendingResultView.setTag(String.valueOf(pendingTarget));
-        pendingResultView.animate().cancel();pendingResultView.setAlpha(1f);pendingResultView.setTranslationY(0);pendingResultView.setVisibility(View.GONE);
-        pendingIndicator=new TranslationActivityIndicator(this,green);LinearLayout.LayoutParams indicatorLp=new LinearLayout.LayoutParams(dp(56),dp(48));indicatorLp.leftMargin=dp(4);chatStream.addView(pendingIndicator,indicatorLp);
-        if(animate)animateMessage(pendingIndicator,dp(8));scrollToChatEnd();
+        TranslationActivityIndicator indicator=new TranslationActivityIndicator(this,green);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(56),dp(48));
+        params.leftMargin=dp(4);
+        chatStream.addView(indicator,params);
+        if(animate)animateMessage(indicator,dp(8));
+        scrollToChatEnd();
     }
     private void addConversationRow(String original,String translated,int animation){
-        TextView source=currentPage==HOME?speechText(original,16):text(original,16,ink,false);source.setTextIsSelectable(true);source.setPadding(dp(16),dp(12),dp(16),dp(12));source.setBackground(outline(soft,20,0));
+        TextView source=text(original,16,ink,false);source.setTextIsSelectable(true);source.setPadding(dp(16),dp(12),dp(16),dp(12));source.setBackground(outline(soft,20,0));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.gravity=Gravity.END;lp.leftMargin=dp(32);lp.topMargin=dp(16);chatStream.addView(source,lp);
-        TextView result=currentPage==HOME?speechText(translated,23):text(translated,currentPage==LOCAL_CHAT?17:23,ink,false);result.setTextIsSelectable(true);result.setPadding(dp(4),dp(16),dp(4),dp(12));chatStream.addView(result,new LinearLayout.LayoutParams(-1,-2));
-        if(currentPage==HOME){addSpeechAction(source,true);addSpeechAction(result,false);}
-        if(animation==1){animateMessage(source,dp(12));animateMessage(result,dp(8));}
-        if(animation==2)animateMessage(result,dp(8));
+        if(animation==1)animateMessage(source,dp(12));
+        if(currentPage==HOME&&translated.isEmpty())return;
+        TextView result=text(translated,currentPage==LOCAL_CHAT?17:23,ink,false);
+        result.setTextIsSelectable(true);
+        result.setPadding(dp(4),dp(16),dp(4),dp(currentPage==HOME?4:12));
+        chatStream.addView(result,new LinearLayout.LayoutParams(-1,-2));
+        if(animation==1||animation==2)animateMessage(result,dp(8));
+    }
+    private void addTranslationActions(String[] pair) {
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        chatStream.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+
+        int source=ManualLanguagePair.historySource(pair,manualSource());
+        if(!ManualLanguagePair.chinese(source)){
+            ImageButton listen=translationAction(actions,R.drawable.ic_muyi_speak,"朗读或停止朗读原文");
+            listen.setOnClickListener(v->{
+                java.util.Locale locale=switch(source){
+                    case 0 -> java.util.Locale.JAPANESE;
+                    case 2 -> java.util.Locale.GERMAN;
+                    default -> java.util.Locale.ENGLISH;
+                };
+                speech().speak(pair[0],locale,prefs,msg->{
+                    Diagnostics.record(this,"TTS_FAILED");
+                    Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();
+                });
+            });
+        }
+        ImageButton retry=translationAction(actions,R.drawable.ic_muyi_retry,"重试翻译");
+        retry.setEnabled(!manualBusy);
+        retry.setOnClickListener(v->{
+            if(historyAvailable())startManualTranslation(pair[0],source,
+                    ManualLanguagePair.historyTarget(pair,manualTarget()),pair);
+        });
+        ImageButton copy=translationAction(actions,R.drawable.ic_muyi_copy,"复制译文");
+        copy.setOnClickListener(v->{
+            android.content.ClipData clip=android.content.ClipData.newPlainText("译文",pair[1]);
+            android.os.PersistableBundle extras=new android.os.PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE",true);
+            clip.getDescription().setExtras(extras);
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
+            if(Build.VERSION.SDK_INT<33)Toast.makeText(this,"已复制译文",Toast.LENGTH_SHORT).show();
+        });
+        if(pendingRetry==pair){
+            TranslationActivityIndicator indicator=new TranslationActivityIndicator(this,green);
+            actions.addView(indicator,new LinearLayout.LayoutParams(dp(56),dp(48)));
+        }
+    }
+    private ImageButton translationAction(LinearLayout actions,int icon,String label) {
+        ImageButton action=iconButton(icon,label,muted);
+        action.setPadding(dp(14),dp(14),dp(14),dp(14));
+        actions.addView(action,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        return action;
     }
     private void animateMessage(View view,int offset){
         if(!android.animation.ValueAnimator.areAnimatorsEnabled())return;
@@ -1161,26 +1221,40 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void completeManual(String result,String message){
         if(isDestroyed())return;
-        manualBusy=false;manualStatus=message;
+        String[] retry=pendingRetry;
+        pendingRetry=null;
+        manualBusy=false;
         boolean success=result!=null&&!result.trim().isEmpty();
         if(!success)Diagnostics.record(this,"TRANSLATION_FAILED");
-        if(success){
+        if(retry!=null){
+            if(success&&history.replaceResult(retry,result,pendingSource,pendingTarget)){
+                syncConversation();
+                saveHistory();
+            }else if(currentPage==HOME){
+                Toast.makeText(this,message.isEmpty()?"重试失败":message,Toast.LENGTH_SHORT).show();
+            }
+        }else if(success){
             history.append(pendingOriginal,result,pendingSource,pendingTarget);syncConversation();saveHistory();
             manualDraft="";manualStatus="";if(manualInput!=null)manualInput.setText("");
-        }else{manualDraft=pendingOriginal;if(manualInput!=null)manualInput.setText(manualDraft);manualStatus=message;}
-        pendingOriginal="";updateManualUi();
-        if(success&&pendingResultView!=null&&pendingResultView.getParent()==chatStream){
-            if(pendingIndicator!=null)chatStream.removeView(pendingIndicator);pendingResultView.setVisibility(View.VISIBLE);pendingResultView.animate().cancel();pendingResultView.setText(result);pendingResultView.setTextColor(ink);animateMessage(pendingResultView,dp(8));
-            while(chatStream.getChildCount()>conversation.size()*2){chatStream.removeViewAt(0);}
-            pendingResultView=null;pendingSourceView=null;pendingIndicator=null;scrollToChatEnd();
-        }else renderConversation();
+        }else{
+            manualDraft=pendingOriginal;if(manualInput!=null)manualInput.setText(manualDraft);manualStatus=message;
+        }
+        pendingOriginal="";
+        updateManualUi();
+        renderConversation(retry==null,retry==null&&success);
     }
     private void translateManual(){
-        if(manualBusy||optionWaiting||optionLayer!=null||manualDraft.trim().isEmpty())return;
-        final String original=manualDraft.trim();final SourceLanguage source=SourceLanguage.values()[Math.min(manualSource(),SourceLanguage.TRADITIONAL_CHINESE.ordinal())];
-        final TargetLanguage target=TargetLanguage.at(manualTarget());
+        startManualTranslation(manualDraft.trim(),manualSource(),manualTarget(),null);
+    }
+    private void startManualTranslation(String original,int sourceIndex,int targetIndex,String[] retry){
+        if(currentPage!=HOME||manualBusy||optionWaiting||optionLayer!=null||original.isEmpty())return;
+        if(retry!=null&&!conversation.contains(retry))return;
+        SourceLanguage source=SourceLanguage.values()[Math.min(sourceIndex,SourceLanguage.TRADITIONAL_CHINESE.ordinal())];
+        TargetLanguage target=TargetLanguage.at(targetIndex);
         int engine=manualEngine();
-        if(!manualReady(engine)){manualStatus=manualUnavailable();updateManualUi();return;}
+        if(!source.isChineseScript()&&engine==0&&!offlineReady(sourceIndex)){
+            manualStatus=offlineUnavailable();updateManualUi();return;
+        }
         if(!source.isChineseScript()&&engine==1&&(testingLocal||importing||(CaptureService.running&&selectedEngine()==1))){
             manualStatus="本地模型正忙，请先停止屏幕翻译或等待模型任务完成";updateManualUi();return;
         }
@@ -1189,7 +1263,18 @@ public final class MainActivity extends AppCompatActivity {
         if(!source.isChineseScript()&&engine==1&&!LocalModelTranslator.ready(this)){manualStatus="请先导入本地模型";updateManualUi();return;}
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
         if(manualInput!=null)manualInput.clearFocus();
-        manualBusy=true;pendingOriginal=original;pendingSource=manualSource();pendingTarget=manualTarget();manualDraft="";if(manualInput!=null)manualInput.setText("");manualStatus="";updateManualUi();addPendingRow(true);
+        manualBusy=true;
+        pendingOriginal=original;
+        pendingSource=sourceIndex;
+        pendingTarget=targetIndex;
+        pendingRetry=retry;
+        if(retry==null){
+            manualDraft="";if(manualInput!=null)manualInput.setText("");
+        }
+        manualStatus="";
+        updateManualUi();
+        if(retry==null)addPendingRow(true);
+        else renderConversation(false,false);
         if(source.isChineseScript()){
             new Thread(()->{try{String value=target.convert(original);ui.post(()->completeManual(value,""));}catch(Exception e){ui.post(()->completeManual(null,"中文转换失败"));}},"script-conversion").start();return;
         }
@@ -1375,40 +1460,9 @@ public final class MainActivity extends AppCompatActivity {
         Button export=button("导出",false);c.addView(export);export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MuYi-diagnostics.txt"),EXPORT_LOG));
         Button clear=button("清除",false);c.addView(clear);clear.setOnClickListener(v->new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清除诊断日志？").setNegativeButton("取消",null).setPositiveButton("清除",(dialog,w)->{Diagnostics.clear(this);showDiagnostics();}).show());
     }
-    private void addSpeechAction(TextView view,boolean original){
-        Drawable icon=androidx.appcompat.content.res.AppCompatResources.getDrawable(this,R.drawable.ic_muyi_speak).mutate();icon.setTint(muted);icon.setBounds(0,0,dp(22),dp(22));view.setCompoundDrawablesRelative(null,null,icon,null);view.setCompoundDrawablePadding(dp(10));
-        Runnable read=()->{
-            String value=view.getText().toString();
-            java.util.Locale locale;
-            int saved=-1;try{saved=Integer.parseInt(String.valueOf(view.getTag()));}catch(NumberFormatException ignored){}
-            if(!original)locale=(saved<0?manualTarget():saved)==1?java.util.Locale.TRADITIONAL_CHINESE:java.util.Locale.SIMPLIFIED_CHINESE;
-            else{int language=saved<0?manualSource():saved;if(saved<0&&value.matches("(?s).*?[\u3040-\u30ff].*"))language=0;else if(saved<0&&value.matches("(?s).*?[\u4e00-\u9fff].*"))language=3;
-                locale=language==0?java.util.Locale.JAPANESE:language==2?java.util.Locale.GERMAN:language>=3?java.util.Locale.CHINESE:java.util.Locale.ENGLISH;}
-            speech().speak(value,locale,prefs,msg->{Diagnostics.record(this,"TTS_FAILED");Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();});
-        };
-        ((SpeechTextView)view).read=read;
-        ViewCompat.addAccessibilityAction(view,"朗读或停止",(v,args)->{v.performClick();return true;});
-    }
-    private TextView speechText(String value,int size){
-        SpeechTextView v=new SpeechTextView();v.setText(value);v.setTextSize(size);v.setTextColor(ink);v.setLineSpacing(dp(2),1f);return v;
-    }
-    private final class SpeechTextView extends androidx.appcompat.widget.AppCompatTextView {
-        Runnable read;boolean iconGesture;
-        SpeechTextView(){super(MainActivity.this);}
-        private boolean iconHit(MotionEvent event){return event.getX()>=getWidth()-getPaddingRight()-dp(36)&&event.getX()<=getWidth()&&Math.abs(event.getY()-getHeight()/2f)<=dp(24);}
-        @Override public boolean onTouchEvent(MotionEvent event){
-            int action=event.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN)iconGesture=read!=null&&iconHit(event);
-            if(!iconGesture)return super.onTouchEvent(event);
-            if(action==MotionEvent.ACTION_UP){iconGesture=false;if(iconHit(event))performClick();}
-            else if(action==MotionEvent.ACTION_CANCEL)iconGesture=false;
-            return true;
-        }
-        @Override public boolean performClick(){super.performClick();if(read!=null){read.run();return true;}return false;}
-    }
     private void showTtsSettings(){
         LinearLayout content=shell("文字朗读",SET_TTS);LinearLayout c=card();content.addView(c);
-        c.addView(text("仅使用已安装且不依赖网络的系统语音。点击译文或原文旁的朗读图标，重复点击可停止。",14,muted,false));gap(c,12);
+        c.addView(text("仅使用已安装且不依赖网络的系统语音。点击译文下方的朗读图标可播放非中文原文，再次点击可停止。",14,muted,false));gap(c,12);
         int currentRate = prefs.getInt("tts_rate",100);
         TextView rateLabel = text(ttsRateLabel(currentRate),16,ink,true);
         c.addView(rateLabel);
