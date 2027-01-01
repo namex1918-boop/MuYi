@@ -1,0 +1,34 @@
+// Use the Release compiler's resolved classpath for the executable JVM smoke tests.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    def app = root.project(':app')
+    def releaseCompile = app.tasks.named('compileReleaseJavaWithJavac', JavaCompile)
+    def releaseClasspath = app.files(
+            releaseCompile.flatMap { it.destinationDirectory },
+            releaseCompile.map { it.classpath },
+            app.android.bootClasspath)
+    def smokeSources = root.fileTree('tests') { include '*.java' }
+    def smokeCompile = app.tasks.register('compileJvmRegression', JavaCompile) {
+        dependsOn releaseCompile
+        source smokeSources
+        classpath = releaseClasspath
+        destinationDirectory.set(app.layout.buildDirectory.dir('classes/jvmRegression'))
+        options.encoding = 'UTF-8'
+        options.release.set(17)
+    }
+
+    def regression = app.tasks.register('jvmRegression') {
+        group = 'verification'
+        description = 'Run all standalone JVM smoke tests in tests/.'
+    }
+    smokeSources.files.sort { it.name }.each { sourceFile ->
+        def testClass = sourceFile.name.substring(0, sourceFile.name.length() - 5)
+        def runner = app.tasks.register("runJvm${testClass}", JavaExec) {
+            dependsOn smokeCompile
+            classpath = app.files(smokeCompile.flatMap { it.destinationDirectory }, releaseClasspath)
+            mainClass.set("com.mark.screenlingo.${testClass}")
+            workingDir root.projectDir
+        }
+        regression.configure { dependsOn runner }
+    }
+}

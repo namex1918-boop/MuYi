@@ -3,6 +3,8 @@ name: Build MuYi unsigned APK
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -30,8 +32,16 @@ jobs:
           fi
           test -f "$ANDROID_HOME/platforms/android-36/android.jar"
           test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-      - name: Build ARM64 optimized APK
-        run: chmod +x gradlew && ./gradlew --no-daemon :app:assembleRelease -Parm64Only -PunsignedRelease
+      - name: Build unsigned ARM64 APK, run Lint and JVM tests
+        run: |
+          bash ./gradlew --no-daemon -I tests/jvm-regression.init.gradle \
+            :app:assembleRelease :app:lintRelease :app:jvmRegression -Parm64Only -PunsignedRelease
+      - name: Run source regression checks
+        run: |
+          set -eu
+          for check in tests/check_*.py; do
+            python3 "$check"
+          done
       - name: Upload APK artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

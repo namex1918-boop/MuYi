@@ -59,7 +59,9 @@ Android 屏幕、系统语音和文本翻译工具。当前版本 **2.1.1**，�
 
 ```sh
 chmod +x gradlew
-./gradlew :app:assembleRelease :app:lintRelease -Parm64Only -PunsignedRelease
+bash ./gradlew -I tests/jvm-regression.init.gradle \
+  :app:assembleRelease :app:lintRelease :app:jvmRegression -Parm64Only -PunsignedRelease
+for check in tests/check_*.py; do python3 "$check" || exit; done
 ```
 
 未签名产物位于 `app/build/outputs/apk/release/app-release-unsigned.apk`。正式签名参见 [签名与构建](RELEASE-SIGNING.md)。源码包含 JVM 测试和版本记录一致性检查，运行 `python3 tests/check_history.py` 可验证下方记录与应用内日志同步；`python3 tests/check_visual_structure.py` 检查 UI 结构。此次保留 targetSdk 35 和 ARM64 发行配置，以避免未验证的平台行为变化与安装包膨胀。
