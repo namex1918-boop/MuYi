@@ -10,7 +10,13 @@ assert 'if (!ended && screenEnabled) initializeDisplay' in service
 assert 'ocr = screenEnabled?selected.newRecognizer():null' in service
 assert 'if(voiceEnabled)startVoiceRecognition()' in service
 assert 'if(!pendingCapture.needsProjection()){launchCapture' in activity
-assert 'if(microphone)builder.setAudioSource(MediaRecorder.AudioSource.MIC);else builder.setAudioPlaybackCaptureConfig(config)' in speech
+mic_branch = speech.split('if (microphone) {', 1)[1].split('} else {', 1)
+assert 'setAudioSource(MediaRecorder.AudioSource.MIC)' in mic_branch[0]
+assert 'setAudioPlaybackCaptureConfig' not in mic_branch[0]
+assert 'setAudioPlaybackCaptureConfig' in mic_branch[1]
+assert 'SpeechModels.selected(prefs, activeLanguage)' in service
+assert 'downloadModelIfNeeded' not in service
+assert 'downloadModelIfNeeded' not in activity.split('private void begin()', 1)[1]
 assert 'FOREGROUND_SERVICE_MICROPHONE' in manifest and 'mediaProjection|microphone' in manifest
 for blocked in ['READ_MEDIA_IMAGES','READ_EXTERNAL_STORAGE','READ_CONTACTS','ACCESS_FINE_LOCATION','BIND_ACCESSIBILITY_SERVICE']:
     assert blocked not in manifest
