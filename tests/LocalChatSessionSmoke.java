@@ -29,6 +29,10 @@ public class LocalChatSessionSmoke {
             if ("broken".equals(mode)) throw new IllegalStateException("must not expose native details");
             if ("blank".equals(mode)) return " ";
             if ("memory".equals(mode)) throw new OutOfMemoryError();
+            if ("garbled".equals(mode)) {
+                preview.accept("半句\ufffd");
+                return "乱码\ufffd";
+            }
             preview.accept("半句");
             return "回复" + question;
         }
@@ -66,7 +70,7 @@ public class LocalChatSessionSmoke {
         worker.drain();
         main.drain();
         check(screen.events.size() == 5 && model.last.size() == 1);
-        for (String mode : List.of("long", "broken", "blank", "memory")) {
+        for (String mode : List.of("long", "broken", "blank", "memory", "garbled")) {
             model.mode = mode;
             check(s.send(mode));
             worker.drain();
@@ -75,6 +79,7 @@ public class LocalChatSessionSmoke {
             check(!s.busy() && model.last.size() == 2 && error.startsWith("err-" + mode));
             check(!error.contains("native details"));
         }
+        check(screen.events.stream().noneMatch(e -> e.contains("\ufffd")));
         model.mode = "ok";
         check(s.send("后台"));
         s.suspend();
