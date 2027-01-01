@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class CaptureService extends Service {
     static volatile boolean running;
-    static volatile String status = "尚未开启屏幕翻译";
+    static volatile String status = "尚未开启翻译";
     static volatile String latestTranslation = "", latestScreenTranslation="", latestVoiceTranslation="";
     private static final String CHANNEL = "screenlingo_capture";
     private static final String STOP = "com.mark.screenlingo.STOP";
@@ -36,6 +36,7 @@ public final class CaptureService extends Service {
     private Handler capture;
     private volatile boolean ended, modelReady;
     private boolean screenEnabled, voiceEnabled, microphone;
+    private CaptureMode captureMode = CaptureMode.SCREEN;
     private MediaProjection projection;
     private VirtualDisplay display;
     private ImageReader reader;
@@ -64,9 +65,6 @@ public final class CaptureService extends Service {
         if (("ai_enabled".equals(key)||"local_llm".equals(key)) && running && !ended) scheduleLanguageSwitch();
         if ((SourceLanguage.PREF.equals(key)||TargetLanguage.PREF.equals(key)) && running && !ended) scheduleLanguageSwitch();
         if (key != null && key.startsWith("overlay_") && running && !ended) main.post(this::applyOverlayPosition);
-        if ("voice_enabled".equals(key) && running && !ended) main.post(() -> {
-            if (voiceEnabled && prefs.getBoolean("voice_enabled", false)) startVoiceRecognition(); else stopVoiceRecognition();
-        });
     };
     private final Runnable applyLanguage = new Runnable() {
         @Override public void run() {
@@ -123,15 +121,24 @@ public final class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         if (running) return START_NOT_STICKY;
-        if (intent == null || !Settings.canDrawOverlays(this)) {
-            terminate("需要重新授予悬浮窗和录屏权限");
+        if (intent == null) {
+            terminate("请重新开始翻译");
             return START_NOT_STICKY;
         }
         int code = intent.getIntExtra("projectionCode", Activity.RESULT_CANCELED);
         Intent token = Build.VERSION.SDK_INT >= 33
                 ? intent.getParcelableExtra("projectionData", Intent.class)
                 : intent.getParcelableExtra("projectionData");
-        CapturePlan plan=new CapturePlan(intent.getBooleanExtra("screen",true),intent.getBooleanExtra("voice",false),intent.getBooleanExtra("microphone",false));
+        CaptureMode mode = CaptureMode.selected(prefs);
+        CapturePlan plan = mode.plan(prefs);
+        if (!mode.requestKey(plan).equals(intent.getStringExtra(CaptureMode.START_REQUEST))) {
+            terminate("翻译模式已变化，请重新开始");
+            return START_NOT_STICKY;
+        }
+        if (plan.screen && !Settings.canDrawOverlays(this)) {
+            terminate("需要悬浮窗权限才能显示屏幕字幕");
+            return START_NOT_STICKY;
+        }
         if(!plan.valid() || (plan.voice && !SourceLanguage.selected(prefs).supportsVoice())) {terminate("未选择有效翻译模式");return START_NOT_STICKY;}
         if (plan.voice && !SpeechModels.ready(this, prefs, SourceLanguage.selected(prefs))) {
             terminate("请先安装当前语言所选的语音模型");
@@ -143,6 +150,7 @@ public final class CaptureService extends Service {
             return START_NOT_STICKY;
         }
         try {
+            captureMode = mode;
             createChannel();
             Notification n = notification("正在初始化翻译");
             int type=plan.needsProjection()?ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION:0;
@@ -154,20 +162,22 @@ public final class CaptureService extends Service {
             if(plan.needsProjection()){captureThread = new HandlerThread("screenlingo-capture", android.os.Process.THREAD_PRIORITY_BACKGROUND);
             captureThread.start();
             capture = new Handler(captureThread.getLooper());}
-            createOverlay();
+            if (plan.screen) createOverlay();
 
             if(plan.needsProjection()){MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             projection = manager.getMediaProjection(code, token);
             if (projection == null) throw new IllegalStateException("MediaProjection unavailable");
             projection.registerCallback(projectionCallback, capture);
-            int[] dims = screenSize();
-            capture.post(() -> {
-                try {
-                    if (!ended && screenEnabled) initializeDisplay(dims[0], dims[1]);
-                } catch (Exception e) {
-                    main.post(() -> terminate("屏幕捕获启动失败，请重新授权"));
-                }
-            });
+            if (screenEnabled) {
+                int[] dims = screenSize();
+                capture.post(() -> {
+                    try {
+                        if (!ended) initializeDisplay(dims[0], dims[1]);
+                    } catch (Exception e) {
+                        main.post(() -> terminate("屏幕捕获启动失败，请重新授权"));
+                    }
+                });
+            }
             }
             prefs.registerOnSharedPreferenceChangeListener(languageListener);
             scheduleLanguageSwitch();
@@ -530,7 +540,7 @@ public final class CaptureService extends Service {
         voiceBusy=true;final long epoch=modelEpoch;final long generation=++voiceGeneration;
         translateWithEngine(source,new AiTranslator.Callback(){
             public void success(String value){
-                if(ended||epoch!=modelEpoch||generation!=voiceGeneration||!prefs.getBoolean("voice_enabled",false))return;
+                if(ended||epoch!=modelEpoch||generation!=voiceGeneration)return;
                 voiceBusy=false;
                 voiceText=value.trim();latestVoiceTranslation=voiceText;show(displayedScreenText);latestTranslation=voiceText.isEmpty()?latestScreenTranslation:(displayedScreenText.isEmpty()?"语音："+voiceText:displayedScreenText+"\n语音："+voiceText);
                 final long subtitle=++subtitleGeneration;
@@ -591,8 +601,8 @@ public final class CaptureService extends Service {
 
     private void createChannel() {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "屏幕翻译", NotificationManager.IMPORTANCE_LOW);
-        channel.setDescription("屏幕共享进行中时持续显示，可随时停止");
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "实时翻译", NotificationManager.IMPORTANCE_LOW);
+        channel.setDescription("实时翻译期间持续显示，可随时停止");
         manager.createNotificationChannel(channel);
     }
     private Notification notification(String description) {
@@ -600,7 +610,7 @@ public final class CaptureService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 2, new Intent(this, CaptureService.class).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(com.mark.screenlingo.R.drawable.ic_notification)
-                .setContentTitle("MuYi · 屏幕翻译")
+                .setContentTitle("MuYi · " + captureMode.label)
                 .setContentText(description)
                 .setContentIntent(open)
                 .setOngoing(true)

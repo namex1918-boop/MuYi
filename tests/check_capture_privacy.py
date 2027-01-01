@@ -6,10 +6,19 @@ activity=(d/'MainActivity.java').read_text()
 speech=(d/'PlaybackSpeech.java').read_text()
 manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
 assert 'plan.needsProjection()' in service
-assert 'if (!ended && screenEnabled) initializeDisplay' in service
+assert 'if (screenEnabled) {' in service and 'if (!ended) initializeDisplay' in service
+assert 'if (plan.screen) createOverlay();' in service
+assert 'if (plan.screen && !Settings.canDrawOverlays(this))' in service
+assert 'if (plan.screen && !Settings.canDrawOverlays(this))' in activity
+assert 'CaptureMode.selected(prefs)' in service and 'CaptureMode.selected(prefs).startLabel' in activity
+assert 'intent.getStringExtra(CaptureMode.START_REQUEST)' in service
+for legacy in ['screen_enabled', 'voice_enabled']:
+    assert legacy not in activity + service
+switch = activity.split('modes.setOnCheckedChangeListener', 1)[1].split('if (mode.screen)', 1)[0]
+assert switch.index('stopCapture();') < switch.index('CaptureMode.save(')
 assert 'ocr = screenEnabled?selected.newRecognizer():null' in service
 assert 'if(voiceEnabled)startVoiceRecognition()' in service
-assert 'if(!pendingCapture.needsProjection()){launchCapture' in activity
+assert 'if (!plan.needsProjection()) {' in activity
 mic_branch = speech.split('if (microphone) {', 1)[1].split('} else {', 1)
 assert 'setAudioSource(MediaRecorder.AudioSource.MIC)' in mic_branch[0]
 assert 'setAudioPlaybackCaptureConfig' not in mic_branch[0]

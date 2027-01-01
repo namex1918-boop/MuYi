@@ -29,6 +29,6 @@ for unexpected in ["ApiKeys.", "AiTranslator.", "new AiTranslator(", "translateM
     assert unexpected not in chat + session + engine, unexpected
 assert "LocalInference.WORKER" in chat and "LocalInference.WORKER" in (base / "LocalModelTranslator.java").read_text()
 assert "LocalInference.busy()" in (base / "LocalModels.java").read_text()
-assert "manualLocal!=null" in activity.split("private boolean locked()", 1)[1].split("}", 1)[0]
+assert "manualLocal!=null" in activity.split("private boolean otherTaskLocked()", 1)[1].split("}", 1)[0]
 assert "ApiKeys.read(" not in activity.split("private boolean manualReady(", 1)[1].split("private void showHome()", 1)[0]
 print("PASS local-only chat wiring, lifecycle, UI separation and model-removal guards (source checks)")

@@ -75,7 +75,10 @@ public final class MainActivity extends AppCompatActivity {
     private final android.util.SparseArray<String[]> apiDrafts = new android.util.SparseArray<>();
     private int apiEditor = -1;
     private Button start;
-    private SwitchCompat screenMode, voiceMode;
+    private boolean stoppingCapture;
+    private int captureStartGeneration;
+    private String permissionRequest;
+    private boolean permissionReady;
     private RadioGroup engineGroup, languageGroup, targetGroup, manualSourceGroup,manualTargetGroup,modeGroup,audioSourceGroup;
     private EditText manualInput;
     private ImageButton manualButton;
@@ -155,7 +158,7 @@ public final class MainActivity extends AppCompatActivity {
         if(state!=null){detailReturnPage=Math.max(HOME,Math.min(SETTINGS,state.getInt("detail_return",SETTINGS)));int[] stack=state.getIntArray("back_pages");if(stack!=null)for(int p:stack)if(p>=HOME&&p<=SET_TTS&&p!=LOCAL_CHAT&&p!=WELCOME)backPages.addLast(p);}
         if(prefs.contains("glass_debug_blur")||prefs.contains("glass_debug_refraction")||prefs.contains("glass_debug_tint"))
             prefs.edit().remove("glass_debug_blur").remove("glass_debug_refraction").remove("glass_debug_tint").apply();
-        if (!prefs.getBoolean("migrated_v13", false)) prefs.edit().putBoolean("voice_enabled", false).putBoolean("migrated_v13", true).apply();
+        CaptureMode.selected(prefs);
         if(!prefs.getBoolean("api_profiles_migrated",false)){saveApiProfile(providerIndex());prefs.edit().putBoolean("api_profiles_migrated",true).apply();}
         if(!ApiKeys.migrate(prefs))Toast.makeText(this,"旧密钥加密未完成，已保留原配置，请重启重试",Toast.LENGTH_LONG).show();
         customBackground=BitmapFactory.decodeFile(backgroundFile().getAbsolutePath());
@@ -239,7 +242,7 @@ public final class MainActivity extends AppCompatActivity {
         detachHomeOverlay();currentPage=index;backgroundPreview=null;
         speechDownloadStatus=null;speechProgressBar=null;
         status=null;homeSummary=null;screenResult=null;voiceResult=null;engineSummary=null;start=null;
-        screenMode=null;voiceMode=null;modeGroup=null;audioSourceGroup=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
+        modeGroup=null;audioSourceGroup=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
         ensureShell(index);
         themeNavigation();backdropHost.setBackground(backgroundDrawable());
         body=column();body.setFocusableInTouchMode(true);body.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
@@ -1214,10 +1217,11 @@ public final class MainActivity extends AppCompatActivity {
     private void showTranslate() {
         LinearLayout content=shell("翻译",TRANSLATE);
         addCaptureLanguageCard(content);gap(content,12);
-        start=button("开始翻译",true);content.addView(start,new LinearLayout.LayoutParams(-1,-2));
+        CaptureMode mode = CaptureMode.selected(prefs);
+        start=button(mode.startLabel,true);content.addView(start,new LinearLayout.LayoutParams(-1,-2));
         start.setOnClickListener(v->{
             if(CaptureService.running||starting){
-                stopService(new Intent(this,CaptureService.class));starting=false;setStatus("已停止翻译");
+                stopCapture();
             }else if(!locked())begin();
             refreshState();
         });
@@ -1263,31 +1267,59 @@ public final class MainActivity extends AppCompatActivity {
         gap(content,12);
         LinearLayout screen=card();content.addView(screen);
         screen.addView(text("翻译模式",16,ink,true));gap(screen,8);
-        RadioGroup modes=new RadioGroup(this);modeGroup=modes;String[] modeLabels={"屏幕翻译","纯语音翻译","综合翻译"};
-        boolean screenOn=prefs.getBoolean("screen_enabled",true),voiceOn=!chinese&&prefs.getBoolean("voice_enabled",false);
-        for(int i=0;i<3;i++){RadioButton item=new PressFeedback.AnimatedRadioButton(this);item.setId(330+i);item.setText(modeLabels[i]);styleEngineRow(item);item.setEnabled(!locked()&&(!chinese||i==0));modes.addView(item);}
-        modes.check(screenOn?(voiceOn?332:330):(voiceOn?331:-1));screen.addView(modes);
-        modes.setOnCheckedChangeListener((g,id)->{if(locked())return;int n=id-330;if(n<0||n>2)return;prefs.edit().putBoolean("screen_enabled",n!=1).putBoolean("voice_enabled",n!=0).apply();showTranslate();});
-        gap(screen,8);divider(screen);gap(screen,8);
-        screenMode=toggle("屏幕文字翻译",prefs.getBoolean("screen_enabled",true));if(screenOn&&voiceOn)screen.addView(screenMode);gap(screen,8);
-        detail(screen,"识别说明","屏幕文字 → 悬浮字幕","识别屏幕中的文字，并显示悬浮字幕。");gap(screen,8);
-        screenResult=text("等待屏幕译文",16,ink,false);screen.addView(screenResult);
-        screenMode.setOnCheckedChangeListener((b,checked)->{if(locked())return;prefs.edit().putBoolean("screen_enabled",checked).apply();showTranslate();});
-        gap(screen,12);divider(screen);gap(screen,8);
-        LinearLayout speech=screen;
-        voiceMode=toggle("系统语音翻译",!chinese&&prefs.getBoolean("voice_enabled",false));if(screenOn&&voiceOn)speech.addView(voiceMode);gap(speech,8);
-        if(voiceOn){speech.addView(text("音频来源",14,ink,true));audioSourceGroup=choices(speech,new String[]{"内部音频","麦克风"},prefs.getBoolean("audio_microphone",false)?1:0,560,i->{if(!locked())prefs.edit().putBoolean("audio_microphone",i==1).apply();else showTranslate();});}
-        detail(speech,"识别说明","离线识别所选音频","内部音频仅捕获系统允许共享的媒体声音；麦克风仅在选中时采集。纯语音模式不读取屏幕图像。");
-        TextView speechReady=text(speechModelDescription(),13,muted,false);gap(speech,8);
-        voiceResult=text("等待语音译文",16,ink,false);speech.addView(voiceResult);
-        voiceMode.setOnCheckedChangeListener((b,checked)->{
-            if(locked()||chinese){return;}
-            if(checked&&!prefs.getBoolean("voice_enabled",false)){
-                new AlertDialog.Builder(this).setTitle("启用系统语音翻译？").setMessage("通过系统共享许可读取允许捕获的媒体声音，使用所选离线模型转写。第三方 API 模式会发送待译转写文字。").setPositiveButton("开启",(d,w)->{prefs.edit().putBoolean("voice_enabled",true).apply();refreshState();}).setNegativeButton("取消",(d,w)->voiceMode.setChecked(false)).setOnCancelListener(d->voiceMode.setChecked(false)).show();
-            }else if(!checked){prefs.edit().putBoolean("voice_enabled",false).apply();showTranslate();return;}
-            refreshState();
+        RadioGroup modes = new RadioGroup(this);
+        modeGroup = modes;
+        modes.setSaveFromParentEnabled(false);
+        CaptureMode[] available = CaptureMode.values();
+        for (int i = 0; i < available.length; i++) {
+            RadioButton item = new PressFeedback.AnimatedRadioButton(this);
+            item.setId(330 + i);
+            item.setText(available[i].label);
+            styleEngineRow(item);
+            modes.addView(item);
+        }
+        modes.check(330 + mode.ordinal());
+        screen.addView(modes);
+        modes.setOnCheckedChangeListener((group, id) -> {
+            int index = id - 330;
+            if (modeGroup != group || index < 0 || index >= available.length || available[index] == mode) return;
+            if (!canSwitchCaptureMode()) return;
+            stopCapture();
+            CaptureMode.save(prefs, available[index]);
+            if (!stoppingCapture) setStatus("已选择" + available[index].label);
+            showTranslate();
         });
-        LinearLayout speechRow=new LinearLayout(this);speechRow.setGravity(Gravity.CENTER_VERTICAL);speechRow.addView(speechReady,new LinearLayout.LayoutParams(0,-2,1));Button speechSettings=button(SpeechModels.ready(this,prefs,SourceLanguage.selected(prefs))?"管理":"下载",false);speechRow.addView(speechSettings);speech.addView(speechRow);speechSettings.setEnabled(!chinese);speechSettings.setOnClickListener(v->openSettingsSection(true));
+        if (mode.screen) {
+            gap(screen, 8);
+            divider(screen);
+            detail(screen, "屏幕识别", "屏幕文字 → 悬浮字幕", "识别屏幕中的文字，并显示悬浮字幕。");
+            screenResult = text("等待屏幕译文", 16, ink, false);
+            screen.addView(screenResult);
+        }
+        if (mode.voice) {
+            gap(screen, 12);
+            divider(screen);
+            if (chinese) {
+                screen.addView(text("当前原文语言仅支持文字转换，请改选语音支持的语言。", 14, muted, false));
+            } else {
+                screen.addView(text("音频来源", 14, ink, true));
+                audioSourceGroup = choices(screen, new String[]{"内部音频", "麦克风"},
+                        prefs.getBoolean(CaptureMode.AUDIO_SOURCE, false) ? 1 : 0, 560,
+                        i -> { if (!locked()) prefs.edit().putBoolean(CaptureMode.AUDIO_SOURCE, i == 1).apply(); });
+                audioSourceGroup.setSaveFromParentEnabled(false);
+                detail(screen, "语音识别", mode.screen ? "离线识别所选音频" : "离线识别 · 在本页显示译文",
+                        "内部音频需要 Android 系统共享授权。麦克风模式只需要录音权限。");
+                LinearLayout modelsRow = new LinearLayout(this);
+                modelsRow.setGravity(Gravity.CENTER_VERTICAL);
+                modelsRow.addView(text(speechModelDescription(), 13, muted, false), new LinearLayout.LayoutParams(0, -2, 1));
+                Button manageSpeech = button("管理语音模型", false);
+                manageSpeech.setOnClickListener(v -> openSettingsSection(true));
+                modelsRow.addView(manageSpeech);
+                screen.addView(modelsRow);
+                voiceResult = text("等待语音译文", 16, ink, false);
+                screen.addView(voiceResult);
+            }
+        }
         refreshState();
     }
     private void styleEngineRow(RadioButton row){
@@ -1312,7 +1344,18 @@ public final class MainActivity extends AppCompatActivity {
         prefs.edit().putBoolean("ai_enabled",index==2).putBoolean("local_llm",index==1).putBoolean("ai_thinking",false).putBoolean("ai_web_search",false).apply();
         idleStatus="";showTranslate();
     }
-    private boolean locked(){return CaptureService.running||starting||askingCapture||importing||testingLocal||manualLocal!=null||modelDownload>=0||removingSpeechModel;}
+    private boolean locked(){return CaptureService.running||starting||stoppingCapture||askingCapture||otherTaskLocked();}
+    private boolean otherTaskLocked(){return importing||testingLocal||manualLocal!=null||modelDownload>=0||removingSpeechModel;}
+    private boolean canSwitchCaptureMode(){return !askingCapture && !stoppingCapture && !otherTaskLocked();}
+
+    private void stopCapture() {
+        if (!CaptureService.running && !starting) return;
+        captureStartGeneration++;
+        starting = false;
+        stoppingCapture = CaptureService.running;
+        stopService(new Intent(this, CaptureService.class));
+        setStatus(stoppingCapture ? "正在停止翻译…" : "已停止翻译");
+    }
     private String speechModelDescription(){
         SourceLanguage lang=SourceLanguage.selected(prefs);
         if(!lang.supportsVoice())return "繁简转换仅处理文字。语音翻译请选择日语、英语或德语。";
@@ -1366,11 +1409,38 @@ public final class MainActivity extends AppCompatActivity {
     private void showTtsSettings(){
         LinearLayout content=shell("文字朗读",SET_TTS);LinearLayout c=card();content.addView(c);
         c.addView(text("仅使用已安装且不依赖网络的系统语音。点击译文或原文旁的朗读图标，重复点击可停止。",14,muted,false));gap(c,12);
-        c.addView(text("语速",16,ink,true));SeekBar rate=new SeekBar(this);rate.setMax(150);rate.setProgress(prefs.getInt("tts_rate",100)-50);c.addView(rate);
-        rate.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int value,boolean user){if(user)prefs.edit().putInt("tts_rate",value+50).apply();}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}});
+        int currentRate = prefs.getInt("tts_rate",100);
+        TextView rateLabel = text(ttsRateLabel(currentRate),16,ink,true);
+        c.addView(rateLabel);
+        GlassSlider rate = slider("语速");
+        rate.setMax(150);
+        rate.setProgress(currentRate-50);
+        c.addView(rate,new LinearLayout.LayoutParams(-1,dp(48)));
+        rate.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int value,boolean user){
+                int chosen = value + 50;
+                rateLabel.setText(ttsRateLabel(chosen));
+                if(user)prefs.edit().putInt("tts_rate",chosen).apply();
+            }
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        });
+        gap(c,12);
         Button engine=button("语音引擎",false);c.addView(engine);engine.setOnClickListener(v->speech().prepare("",ok->{if(!ok||currentPage!=SET_TTS)return;List<android.speech.tts.TextToSpeech.EngineInfo> list=speech().engines();String[] labels=new String[list.size()+1];labels[0]="系统默认";for(int i=0;i<list.size();i++)labels[i+1]=list.get(i).label;new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("选择语音引擎").setItems(labels,(dialog,i)->prefs.edit().putString("tts_engine",i==0?"":list.get(i-1).name).remove("tts_voice").apply()).show();}));
+        gap(c,12);
         Button voice=button("离线音色",false);c.addView(voice);voice.setOnClickListener(v->speech().prepare(prefs.getString("tts_engine",""),ok->{if(!ok||currentPage!=SET_TTS)return;List<android.speech.tts.Voice> list=speech().voices();String[] labels=new String[list.size()+1];labels[0]="按语言自动选择";for(int i=0;i<list.size();i++)labels[i+1]=list.get(i).getLocale().getDisplayName()+" · "+list.get(i).getName();new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("选择离线音色").setItems(labels,(dialog,i)->prefs.edit().putString("tts_voice",i==0?"":list.get(i-1).getName()).apply()).show();}));
+        gap(c,12);
         Button stop=button("停止朗读",false);c.addView(stop);stop.setOnClickListener(v->{if(tts!=null)tts.stop();});
+    }
+    private String ttsRateLabel(int percent) {
+        return String.format(java.util.Locale.ROOT, "语速 · %s×",
+                percent % 10 == 0 ? String.format(java.util.Locale.ROOT,"%.1f",percent/100.0)
+                        : String.format(java.util.Locale.ROOT,"%.2f",percent/100.0));
+    }
+    private GlassSlider slider(String label) {
+        int blue = getColor(R.color.mu_primary);
+        return new GlassSlider(this,label,blue,colorMix(cardColor,muted,.40f),
+                prefs.getBoolean("glass_reduce_transparency",false));
     }
     private void showSettings(){
         LinearLayout content=shell("设置",SETTINGS);
@@ -1397,13 +1467,13 @@ public final class MainActivity extends AppCompatActivity {
         display.addView(text("横屏和竖屏分别保存字幕位置与宽度。",14,muted,false));
         boolean landscape=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         PositionPreview preview=new PositionPreview(landscape);
-        SeekBar width=new SeekBar(this);width.setMax(60);
+        GlassSlider width=slider("字幕宽度");width.setMax(60);
         choices(display,new String[]{"竖屏","横屏"},landscape?1:0,550,i->{
             preview.landscape=i==1;width.setProgress(prefs.getInt(preview.key("width"),preview.defaultWidth()));preview.invalidate();
         });
         display.addView(preview,new LinearLayout.LayoutParams(-1,dp(245)));
         display.addView(text("拖动蓝色字幕卡片 · 字幕宽度",13,muted,false));
-        width.setProgress(prefs.getInt(preview.key("width"),preview.defaultWidth()));display.addView(width);
+        width.setProgress(prefs.getInt(preview.key("width"),preview.defaultWidth()));display.addView(width,new LinearLayout.LayoutParams(-1,dp(48)));
         width.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int v,boolean user){if(user){prefs.edit().putInt(preview.key("width"),v).apply();preview.invalidate();}}
             public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
@@ -1751,19 +1821,19 @@ public final class MainActivity extends AppCompatActivity {
         Button choose=button("选择图片",false);appearance.addView(choose);choose.setOnClickListener(v->{if(!importingBackground)startActivityForResult(backgroundPickerIntent(),IMPORT_BACKGROUND);});
         gap(appearance,8);
         TextView strength=text("图片显示强度 · "+prefs.getInt("background_strength",65)+"%",13,muted,false);appearance.addView(strength);
-        SeekBar intensity=new SeekBar(this);intensity.setMax(100);intensity.setProgress(prefs.getInt("background_strength",65));intensity.setEnabled(customBackground!=null);appearance.addView(intensity);
+        GlassSlider intensity=slider("图片显示强度");intensity.setMax(100);intensity.setProgress(prefs.getInt("background_strength",65));intensity.setEnabled(customBackground!=null);appearance.addView(intensity,new LinearLayout.LayoutParams(-1,dp(48)));
         intensity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_strength",value).apply();strength.setText(getString(R.string.wallpaper_strength,value));preview.invalidate();repaintBackground();}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}
         });
         TextView opacity=text("界面卡片不透明度 · "+prefs.getInt("card_opacity",92)+"%",13,muted,false);appearance.addView(opacity);
-        SeekBar opacityBar=new SeekBar(this);opacityBar.setMax(100);opacityBar.setProgress(prefs.getInt("card_opacity",92));appearance.addView(opacityBar);
+        GlassSlider opacityBar=slider("卡片不透明度");opacityBar.setMax(100);opacityBar.setProgress(prefs.getInt("card_opacity",92));appearance.addView(opacityBar,new LinearLayout.LayoutParams(-1,dp(48)));
         opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("card_opacity",value).apply();opacity.setText(getString(R.string.card_opacity,value));refreshCards(body);}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){}
         });
         TextView blurLabel=text("壁纸高斯模糊 · "+prefs.getInt("background_blur",customBackground==null?0:25)+"%",13,muted,false);appearance.addView(blurLabel);
-        SeekBar blur=new SeekBar(this);blur.setMax(100);blur.setProgress(prefs.getInt("background_blur",customBackground==null?0:25));appearance.addView(blur);
+        GlassSlider blur=slider("壁纸模糊");blur.setMax(100);blur.setProgress(prefs.getInt("background_blur",customBackground==null?0:25));appearance.addView(blur,new LinearLayout.LayoutParams(-1,dp(48)));
         blur.setEnabled(customBackground!=null);blur.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar bar,int value,boolean user){if(user){prefs.edit().putInt("background_blur",value).apply();blurLabel.setText(getString(R.string.wallpaper_blur,value));}}
             public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){scheduleBlur();}
@@ -2022,28 +2092,31 @@ public final class MainActivity extends AppCompatActivity {
     private int fontSp() { return new int[]{15, 18, 22}[Math.max(0, Math.min(2, prefs.getInt("font", 1)))]; }
     private void begin() {
         boolean chinese=SourceLanguage.selected(prefs).isChineseScript();
-        boolean voice=!chinese&&prefs.getBoolean("voice_enabled",false);
+        CaptureMode mode = CaptureMode.selected(prefs);
+        CapturePlan plan = mode.plan(prefs);
         if(!chinese&&prefs.getBoolean("ai_enabled",false)&&ApiKeys.read(prefs.getString("ai_key","")).trim().isEmpty()){setStatus("请在设置中填写 API Key");return;}
         if (locked()) return;
-        if(!prefs.getBoolean("screen_enabled",true)&&!voice){setStatus(chinese?"繁简转换需要开启屏幕文字翻译":"请至少选择一种翻译方式");return;}
-        if(voice&&!SpeechModels.ready(this,prefs,SourceLanguage.selected(prefs))){setStatus("请先安装当前语言的语音模型");return;}
+        if(plan.voice&&chinese){setStatus("请选择支持语音识别的原文语言，或切换到屏幕翻译");return;}
+        if(plan.voice&&!SpeechModels.ready(this,prefs,SourceLanguage.selected(prefs))){setStatus("请先安装当前语言的语音模型");return;}
         if(!chinese&&prefs.getBoolean("local_llm",false)&&!LocalModelTranslator.ready(this)){setStatus("请在设置中导入本地模型");return;}
         if (!chinese && selectedEngine() == 0 && !OfflineModelCatalog.ready(installedPacks,SourceLanguage.selected(prefs).ordinal())) {
             refreshOfflineModels();
             setStatus("请先在本地模型设置安装当前语言的 Google 离线包");
             return;
         }
-        if (!Settings.canDrawOverlays(this)) {
+        if (plan.screen && !Settings.canDrawOverlays(this)) {
             openOverlay();
             return;
         }
-        if (voice && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (plan.voice && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionRequest = mode.requestKey(plan);
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+        if (plan.screen && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
                 !prefs.getBoolean("notificationAsked", false)) {
             prefs.edit().putBoolean("notificationAsked", true).apply();
+            permissionRequest = mode.requestKey(plan);
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
             return;
         }
@@ -2058,16 +2131,38 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == AUDIO) { if(results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)begin();else {Diagnostics.record(this,"AUDIO_DENIED");setStatus("语音识别未授权");}return; }
-        if (request == NOTIFY) begin();
+        if (request != AUDIO && request != NOTIFY) return;
+        String expected = permissionRequest;
+        permissionRequest = null;
+        if (request == AUDIO && (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED)) {
+            Diagnostics.record(this,"AUDIO_DENIED");
+            setStatus("语音识别未授权");
+            return;
+        }
+        if (expected != null) {
+            permissionRequest = expected;
+            permissionReady = true;
+            resumePermissionStart();
+        }
     }
-    private CapturePlan pendingCapture;
-    private CapturePlan capturePlan(){return new CapturePlan(prefs.getBoolean("screen_enabled",true),SourceLanguage.selected(prefs).supportsVoice()&&prefs.getBoolean("voice_enabled",false),prefs.getBoolean("audio_microphone",false));}
+    private void resumePermissionStart() {
+        if (!resumed || !permissionReady || permissionRequest == null) return;
+        permissionReady = false;
+        String expected = permissionRequest;
+        permissionRequest = null;
+        CaptureMode mode = CaptureMode.selected(prefs);
+        if (currentPage == TRANSLATE && expected.equals(mode.requestKey(mode.plan(prefs)))) begin();
+    }
+    private String pendingCapture;
     private void requestCapture() {
         if(!resumed)return;
-        pendingCapture=capturePlan();
-        if(!pendingCapture.valid()){setStatus("请选择一种翻译模式");return;}
-        if(!pendingCapture.needsProjection()){launchCapture(pendingCapture,RESULT_CANCELED,null);pendingCapture=null;return;}
+        CaptureMode mode = CaptureMode.selected(prefs);
+        CapturePlan plan = mode.plan(prefs);
+        if (!plan.needsProjection()) {
+            launchCapture(mode.requestKey(plan), RESULT_CANCELED, null);
+            return;
+        }
+        pendingCapture = mode.requestKey(plan);
         try {
             MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             askingCapture = true;
@@ -2075,6 +2170,7 @@ public final class MainActivity extends AppCompatActivity {
             refreshState();
         } catch (Exception e) {
             askingCapture = false;
+            pendingCapture = null;
             refreshState();
             setStatus("无法打开系统录屏授权");
         }
@@ -2109,44 +2205,59 @@ public final class MainActivity extends AppCompatActivity {
                 pendingCapture=null;Diagnostics.record(this,"PROJECTION_DENIED");setStatus("你未授权系统共享");
                 return;
             }
-            if (!Settings.canDrawOverlays(this)) {
+            String expected = pendingCapture;
+            pendingCapture = null;
+            CaptureMode mode = CaptureMode.selected(prefs);
+            CapturePlan plan = mode.plan(prefs);
+            if (expected == null || !expected.equals(mode.requestKey(plan))) {setStatus("翻译模式已变化，请重新开始");return;}
+            if (plan.screen && !Settings.canDrawOverlays(this)) {
                 setStatus("悬浮窗权限已关闭");
                 return;
             }
-            CapturePlan plan=pendingCapture;pendingCapture=null;
-            if(plan==null){setStatus("请重新选择翻译模式");return;}
-            launchCapture(plan,result,data);
+            launchCapture(expected,result,data);
         }
     }
-    private void launchCapture(CapturePlan plan,int result,Intent data){
-        Intent service=new Intent(this,CaptureService.class).putExtra("screen",plan.screen).putExtra("voice",plan.voice).putExtra("microphone",plan.microphone).putExtra("projectionCode",result).putExtra("projectionData",data);
-        try{starting=true;startForegroundService(service);ui.postDelayed(()->{starting=false;refreshState();},3500);idleStatus="";setText(status,"正在启动…");}
+    private void launchCapture(String request,int result,Intent data){
+        Intent service=new Intent(this,CaptureService.class).putExtra(CaptureMode.START_REQUEST,request)
+                .putExtra("projectionCode",result).putExtra("projectionData",data);
+        int generation = ++captureStartGeneration;
+        try{starting=true;startForegroundService(service);ui.postDelayed(()->{
+            if (generation == captureStartGeneration) {starting=false;refreshState();}
+        },3500);idleStatus="";setText(status,"正在启动…");refreshState();}
         catch(Exception e){starting=false;Diagnostics.record(this,"CAPTURE_START_FAILED");setStatus("启动失败，请检查权限后重试");}
     }
     private void setText(TextView target,String value){if(target!=null&&!value.contentEquals(target.getText())){target.setText(value);}}
     private void setStatus(String value){idleStatus=value;setText(status,value);}
     private void refreshState() {
-        boolean running=CaptureService.running;if(running){starting=false;idleStatus="";}
+        boolean running=CaptureService.running;
+        if (stoppingCapture && !running) {
+            stoppingCapture=false;
+            setStatus("已停止翻译");
+        }
+        if(running && !stoppingCapture){starting=false;idleStatus="";}
         boolean busy=locked();
         if(homeSummary!=null)setText(homeSummary,getString(R.string.home_screen_languages,SourceLanguage.selected(prefs).nameChinese,TargetLanguage.selected(prefs).label,engineName()));
         if(screenResult!=null)setText(screenResult,currentPage==HOME?(CaptureService.latestTranslation.isEmpty()?"":CaptureService.latestTranslation):(CaptureService.latestScreenTranslation.isEmpty()?"等待屏幕译文":CaptureService.latestScreenTranslation));
         if(voiceResult!=null)setText(voiceResult,CaptureService.latestVoiceTranslation.isEmpty()?"等待语音译文":CaptureService.latestVoiceTranslation);
-        if(start!=null){boolean canStop=running||starting;setText(start,canStop?"停止翻译":"开始翻译");start.setEnabled(canStop||!busy);}
-        if(modeGroup!=null){for(int i=0;i<modeGroup.getChildCount();i++)modeGroup.getChildAt(i).setEnabled(!busy&&(i==0||SourceLanguage.selected(prefs).supportsVoice()));}
+        if(start!=null){
+            boolean canStop=running||starting;
+            setText(start,canStop?"停止翻译":CaptureMode.selected(prefs).startLabel);
+            start.setEnabled(!stoppingCapture && (canStop||!busy));
+        }
+        if(modeGroup!=null){for(int i=0;i<modeGroup.getChildCount();i++)modeGroup.getChildAt(i).setEnabled(canSwitchCaptureMode()&&(i==0||SourceLanguage.selected(prefs).supportsVoice()));}
         enableChoices(audioSourceGroup,!busy);
-        if(screenMode!=null)screenMode.setEnabled(!busy);
-        if(voiceMode!=null)voiceMode.setEnabled(!busy&&SourceLanguage.selected(prefs).supportsVoice());
         if(engineGroup!=null)for(int i=0;i<engineGroup.getChildCount();i++)engineGroup.getChildAt(i).setEnabled(!busy);
         if(sourceButton!=null)sourceButton.setEnabled(!busy);if(targetButton!=null)targetButton.setEnabled(!busy);
         if(currentPage==HOME&&screenResult!=null)screenResult.setVisibility(screenResult.getText().length()==0?View.GONE:View.VISIBLE);
         if(languagePicker!=null)languagePicker.setEnabled(!busy);if(modelPicker!=null)modelPicker.setEnabled(!busy);if(apiPicker!=null)apiPicker.setEnabled(!busy);
-        if(running)setText(status,CaptureService.status);
+        if(stoppingCapture)setText(status,"正在停止翻译…");
+        else if(running)setText(status,CaptureService.status);
         else if(askingCapture)setText(status,"等待系统共享授权…");
         else if(starting)setText(status,"正在启动…");
         else setText(status,idleStatus.isEmpty()?CaptureService.status:idleStatus);
     }
     @Override protected void onResume() {
-        super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; ui.removeCallbacks(refresh); ui.post(refresh);
+        super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; resumePermissionStart(); ui.removeCallbacks(refresh); ui.post(refresh);
     }
     @Override protected void onPause() { if(tts!=null)tts.stop();chatTaps.reset();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
     @Override protected void onStop() {
@@ -2170,7 +2281,11 @@ public final class MainActivity extends AppCompatActivity {
         boolean glass = interfaceStyle() == NavigationChrome.GLASS && !isSensitive(currentPage);
         boolean opaque = !glass || prefs.getBoolean("glass_reduce_transparency", false)
                 || com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this);
-        int fill = opaque ? cardColor : (cardColor & 0xffffff) | ((dark ? 230 : 235) << 24);
+        int alpha = dark ? 230 : 235;
+        if (customBackground != null) {
+            alpha = Math.round(Math.max(0, Math.min(100, prefs.getInt("card_opacity",92))) * 2.55f);
+        }
+        int fill = opaque ? cardColor : (cardColor & 0xffffff) | (alpha << 24);
         int edge = colorMix(cardColor, dark ? Color.WHITE : green, dark ? .18f : .12f);
         GradientDrawable surface = outline(fill, 24, edge);
         if (!opaque) {
@@ -2199,14 +2314,6 @@ public final class MainActivity extends AppCompatActivity {
             ProgressBar bar = (ProgressBar) v;
             bar.setProgressTintList(colors);
             bar.setIndeterminateTintList(colors);
-        }
-        if(v instanceof SeekBar){
-            SeekBar slider = (SeekBar) v;
-            slider.setThumbTintList(colors);slider.setProgressTintList(colors);
-            if (settingsSurface(currentPage)) {
-                slider.setProgressBackgroundTintList(ColorStateList.valueOf(colorMix(cardColor,muted,.30f)));
-                slider.setMinimumHeight(dp(48));
-            }
         }
         if(v instanceof SwitchCompat){SwitchCompat sw=(SwitchCompat)v;sw.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{green,0xfff5f5f5}));sw.setTrackTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{(green&0xffffff)|0x70000000,0xffb9c0c9}));}
         if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)applyControlTheme(g.getChildAt(i));}
