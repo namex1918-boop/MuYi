@@ -32,11 +32,11 @@ final class LocalChatSession implements AutoCloseable {
     static String prompt(List<Turn> history, String question, int budget,
                          ToIntFunction<String> tokens) throws TooLong {
         String suffix = "用户：" + question + "\n助手：";
-        if (tokens.applyAsInt(INSTRUCTION + suffix) > budget) throw new TooLong();
+        if (ModelText.tokenCount(tokens.applyAsInt(INSTRUCTION + suffix)) > budget) throw new TooLong();
         for (int i = history.size() - 1; i >= Math.max(0, history.size() - CONTEXT_TURNS); i--) {
             Turn turn = history.get(i);
             String more = "用户：" + turn.question + "\n助手：" + turn.answer + "\n" + suffix;
-            if (tokens.applyAsInt(INSTRUCTION + more) > budget) break;
+            if (ModelText.tokenCount(tokens.applyAsInt(INSTRUCTION + more)) > budget) break;
             suffix = more;
         }
         return INSTRUCTION + suffix;
@@ -92,20 +92,25 @@ final class LocalChatSession implements AutoCloseable {
             String answer = generator.generate(history, request.question, () -> request.cancelled,
                     partial -> {
                         if (!request.cancelled) main.execute(() -> {
-                            if (active == request) listener.preview(partial);
+                            if (active == request && !ModelText.malformed(partial)) listener.preview(partial);
                         });
-                    }).trim();
+                    });
             if (request.cancelled) return;
-            if (answer.isEmpty()) {
+            if (ModelText.malformed(answer)) {
+                fail(request, "本地模型返回了乱码，请缩短消息或切换模型。");
+                return;
+            }
+            String clean = answer.trim();
+            if (clean.isEmpty()) {
                 fail(request, "模型没有返回内容，请换个问法或切换模型。");
                 return;
             }
             main.execute(() -> {
                 if (active != request) return;
                 active = null;
-                turns.add(new Turn(request.question, answer));
+                turns.add(new Turn(request.question, clean));
                 if (turns.size() > DISPLAY_TURNS) turns.remove(0);
-                listener.success(answer);
+                listener.success(clean);
             });
         } catch (TooLong e) {
             fail(request, "消息超出模型的上下文长度，请分段发送。");

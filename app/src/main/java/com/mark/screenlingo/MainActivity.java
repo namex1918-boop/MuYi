@@ -1281,7 +1281,12 @@ public final class MainActivity extends AppCompatActivity {
         if(engine==1||engine==2){
             AiTranslator.Callback cb=new AiTranslator.Callback(){
                 public void success(String value){closeManualEngines();completeManual(value,"");}
-                public void failure(Exception e){closeManualEngines();completeManual(null,engine==1?"本地翻译失败，请检查模型":"API 翻译失败，请检查配置和网络");}
+                public void failure(Exception e){
+                    closeManualEngines();
+                    String message=engine==1||e instanceof AiTranslator.InvalidReply
+                            ? e.getMessage() : "API 翻译失败，请检查配置和网络";
+                    completeManual(null,message);
+                }
             };
             try{
                 if(engine==1){manualLocal=new LocalModelTranslator(this,ui);manualLocal.translate(original,source.nameChinese,target,cb);}

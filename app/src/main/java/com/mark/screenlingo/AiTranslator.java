@@ -6,6 +6,8 @@ import org.json.JSONObject;
 import org.json.JSONArray;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -13,6 +15,9 @@ import java.util.concurrent.Executors;
 /** Small OpenAI-compatible client. It is intentionally opt-in and never called by default. */
 final class AiTranslator {
     interface Callback { void success(String value); void failure(Exception error); }
+    static final class InvalidReply extends IOException {
+        InvalidReply(String message) { super(message); }
+    }
     static final String DEFAULT_PROMPT = "你是屏幕翻译助手。请把用户提供的屏幕文字翻译成简单、自然、易懂的简体中文。只输出译文，不要解释，不要加引号，不要保留原文。保留人名、专有名词、数字、标点和换行；如果内容已经是中文，转换成指定的中文书写形式。";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler main;
@@ -67,12 +72,18 @@ final class AiTranslator {
                 if (apiKey != null && !apiKey.trim().isEmpty()) c.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
                 try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
                 int code = c.getResponseCode();
-                InputStream input = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
-                String response = read(input);
                 if (code < 200 || code >= 300) { throw new IOException("API HTTP " + code + (code == 401 ? " · Key 无效或未授权" : code == 429 ? " · 频率或额度限制" : code == 404 ? " · 地址或模型不存在" : " · 请求失败")); }
-                String value = new JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
-                if (value.isEmpty()) throw new IOException("API 返回中没有译文");
-                final String result = target.convert(value);
+                String response = readUtf8(c.getInputStream());
+                JSONObject choice = new JSONObject(response).getJSONArray("choices").getJSONObject(0);
+                String finishReason = choice.optString("finish_reason", "");
+                if ("length".equals(finishReason)) throw new InvalidReply("API 译文达到长度上限，请分段翻译。");
+                if ("content_filter".equals(finishReason)) throw new InvalidReply("API 未返回完整译文，服务商过滤了部分内容。");
+                Object content = choice.getJSONObject("message").opt("content");
+                if (!(content instanceof String)) throw new InvalidReply("API 返回中没有译文。");
+                String value = (String) content;
+                if (ModelText.malformed(value)) throw new InvalidReply("API 返回了乱码，请检查服务商或切换模型。");
+                if (value.trim().isEmpty()) throw new InvalidReply("API 返回中没有译文。");
+                final String result = target.convert(value.trim());
                 main.post(() -> {if(!closed)callback.success(result);});
             } catch (Exception e) { main.post(() -> {if(!closed)callback.failure(e);}); }
             finally {synchronized(this){if(activeConnection==c)activeConnection=null;}if(c!=null)c.disconnect();}
@@ -80,11 +91,14 @@ final class AiTranslator {
     }
 
     synchronized void close() { if(closed)return;closed=true;if(activeConnection!=null)activeConnection.disconnect();activeConnection=null;executor.shutdownNow(); }
-    private static String read(InputStream stream) throws IOException {
+    static String readUtf8(InputStream stream) throws IOException {
         if (stream == null) return "";
         StringBuilder b = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)))) {
             char[] chunk=new char[4096];int n;while((n=r.read(chunk))!=-1){if(b.length()+n>1000000)throw new IOException("API 返回过大");b.append(chunk,0,n);}
+        } catch (CharacterCodingException e) {
+            throw new InvalidReply("API 返回的文字不是有效的 UTF-8 编码。");
         }
         return b.toString();
     }
