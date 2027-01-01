@@ -13,7 +13,7 @@ assert 'group.setClipToOutline(true)' in s and 'optionLine(group)' in s
 assert 'new SpringAnimation' in sheet and 'content.canScrollVertically(-1)' in sheet
 assert 'composerEngine' not in s and 'updateComposerExpansion' not in s
 assert 'closeOptions(false,this::apiPage)' in s and 'SET_MODELS' in s
-assert 'home_target_v1491' in s and 'Math.min(manualSource(),SourceLanguage.TRADITIONAL_CHINESE.ordinal())' in s
+assert 'home_target_v1491' in s and 'Math.min(sourceIndex,SourceLanguage.TRADITIONAL_CHINESE.ordinal())' in s
 print('PASS combined sheet, keyboard gating, max height, separate glass layer, grouped rows, cleanup and model links (source checks)')
 assert 'if(state==null)history.fresh()' in s and 'active_history' in s
 assert 'welcome_completed' in s and 'GreetingDisplay.format(Greeting.now(),nickname())' in s
@@ -22,7 +22,7 @@ assert 'outline(cardColor,28,0)' in delete and 'openDrawer()' not in delete
 print('PASS first launch, fresh cold-start session and rounded history deletion without reopening')
 assert 'drawerGlass.setRefractionHeight(0f)' in s and 'drawerGlass.setEnableChromaticDispersion(false)' in s
 assert 'new TranslationActivityIndicator' in s and 'addConversationRow(pendingOriginal,""' in s
-assert 'chatStream.removeView(pendingIndicator)' in s
+assert 'addTranslationActions(pair);' in s
 print('PASS blur-only drawer and animated pending indicator')
 
 assert "tabs.setTabTitles" in s and "tabs.setOnTabSelected" in s and "tabs.setBackdropSource(null)" in s

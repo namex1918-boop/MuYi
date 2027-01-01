@@ -35,7 +35,11 @@ assert 'root.addView(drawerLayer' in activity
 assert 'new ComposerContainer' in home
 assert 'Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL' in home
 assert 'wallpaper_blur_v1481_migrated' in activity
-assert 'pendingResultView.setText(result)' in activity
+actions=activity.split('private void addTranslationActions(',1)[1].split('private ImageButton translationAction',1)[0]
+assert actions.count('R.drawable.ic_muyi_speak')==1 and 'if(!ManualLanguagePair.chinese(source))' in actions
+assert 'speech().speak(pair[0]' in actions and 'newPlainText("译文",pair[1])' in actions
+assert 'R.drawable.ic_muyi_retry' in actions and 'startManualTranslation(pair[0]' in actions
+assert 'history.replaceResult(retry,result,pendingSource,pendingTarget)' in activity
 assert 'addPendingRow(true)' in activity
 composer=(base/'ComposerContainer.java').read_text()
 assert composer.index('content.measure(')<composer.index('surface.measure(')<composer.index('halo.measure(')

@@ -31,6 +31,18 @@ final class TranslationHistory {
         if(s==null){s=new Session(UUID.randomUUID().toString(),title(result));active=s.id;}
         s.rows.add(new String[]{limit(original,3000),limit(result,12000),String.valueOf(source),String.valueOf(target)});
         while(s.rows.size()>ROWS)s.rows.remove(0);
+        prioritize(s);
+    }
+    boolean replaceResult(String[] row,String result,int source,int target){
+        Session s=current();
+        if(s==null||!s.rows.contains(row))return false;
+        row[1]=limit(result,12000);
+        row[2]=String.valueOf(source);
+        row[3]=String.valueOf(target);
+        prioritize(s);
+        return true;
+    }
+    private void prioritize(Session s){
         sessions.remove(s);sessions.add(0,s);
         while(sessions.size()>LIMIT)sessions.remove(sessions.size()-1);
         // Limit worst-case stored text size without dropping the latest conversation.

@@ -9,6 +9,10 @@ public class ManualLanguagePairSmoke {
         check(ManualLanguagePair.swappedSource(1)==3&&ManualLanguagePair.swappedTarget(4)==0);
         check(ManualLanguagePair.source(-1)==0&&ManualLanguagePair.source(99)==4);
         check(ManualLanguagePair.target(-1)==0&&ManualLanguagePair.target(99)==1);
+        check(ManualLanguagePair.historySource(new String[]{"漢字","汉字","0","1"},2)==0);
+        check(ManualLanguagePair.historySource(new String[]{"中文","中文","-1","-1"},1)==ManualLanguagePair.TRADITIONAL);
+        check(ManualLanguagePair.historySource(new String[]{"今日は","今天","-1","-1"},1)==0);
+        check(ManualLanguagePair.historyTarget(new String[]{"Hallo","你好","2","1"},0)==1);
         System.out.println("PASS language bounds, Chinese reverse and unsupported-direction guards");
     }
 }
