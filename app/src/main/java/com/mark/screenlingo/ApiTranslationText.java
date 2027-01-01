@@ -12,6 +12,8 @@ final class ApiTranslationText {
     private static final Pattern LATIN_LETTER = Pattern.compile("\\p{sc=Latin}");
     private static final Pattern HAN = Pattern.compile("\\p{sc=Han}");
     private static final Pattern HIRAGANA = Pattern.compile("\\p{sc=Hiragana}");
+    private static final Pattern JSON_FENCE = Pattern.compile("(`{3,}|~{3,})[ \\t]*(?:json[ \\t]*)?\\r?\\n",
+            Pattern.CASE_INSENSITIVE);
 
     static String systemPrompt(String sourceLanguage, String targetLanguage) {
         return "将用户消息中 JSON 对象的 text 字段从" + sourceLanguage + "翻译成" + targetLanguage + "。\n"
@@ -43,6 +45,7 @@ final class ApiTranslationText {
     }
 
     static boolean isRequestEcho(String userData, String reply) {
+        reply = unwrapJsonFence(reply);
         if (!reply.startsWith("{") || !reply.endsWith("}")) return false;
         // JSONObject emits compact JSON. A provider may reformat the same envelope on output.
         int matched = 0;
@@ -57,6 +60,24 @@ final class ApiTranslationText {
             else if (c == '"') insideString = !insideString;
         }
         return matched == userData.length();
+    }
+
+    private static String unwrapJsonFence(String reply) {
+        if (!reply.startsWith("```") && !reply.startsWith("~~~")) return reply;
+        Matcher opener = JSON_FENCE.matcher(reply);
+        if (!opener.lookingAt()) return reply;
+
+        int closingLine = reply.lastIndexOf('\n') + 1;
+        if (closingLine < opener.end()) return reply;
+        int closing = closingLine;
+        while (closing < reply.length() && closing - closingLine < 3 && reply.charAt(closing) == ' ') closing++;
+        String fence = opener.group(1);
+        if (!reply.startsWith(fence, closing)) return reply;
+        for (int i = closing + fence.length(); i < reply.length(); i++) {
+            if (reply.charAt(i) != fence.charAt(0)) return reply;
+        }
+        // Unwrap only for comparison. Keep the original formatting of valid translations.
+        return reply.substring(opener.end(), closingLine).trim();
     }
 
     private static String comparable(String text) {

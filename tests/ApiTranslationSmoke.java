@@ -47,6 +47,18 @@ public final class ApiTranslationSmoke {
         String request = "{\"text\":\"Hello, how are you?\"}";
         echoRejected("Hello, how are you?", request, request, "简体中文");
         echoRejected("Hello, how are you?", request, " {\n  \"text\" : \"Hello, how are you?\" \n} ", "简体中文");
+        for (String fenced : new String[]{"```json\n" + request + "\n```",
+                "```\n" + request + "\n```", "````JSON\r\n  " + request + "\r\n  `````",
+                "~~~json\n{ \"text\" : \"Hello, how are you?\" }\n~~~ "}) {
+            echoRejected("Hello, how are you?", request, fenced, "简体中文");
+        }
+        String fencedTranslation = "```json\n{\"text\":\"你好吗？\"}\n```";
+        check(AiTranslator.requireTranslation("Hello, how are you?", request, fencedTranslation, "简体中文")
+                        .equals(fencedTranslation), "Preserve a fenced response containing translated text");
+        check(!ApiTranslationText.isRequestEcho(request, "```json\n" + request + "\n~~~"),
+                "Mismatched fence markers should not be unwrapped");
+        check(!ApiTranslationText.isRequestEcho(request, "```json\n" + request + "\n```\n附注"),
+                "Do not unwrap an embedded code block with surrounding reply content");
         echoRejected("Say \"a b\"", "{\"text\":\"Say \\\"a b\\\"\"}",
                 "{ \"text\" : \"Say \\\"a b\\\"\" }", "简体中文");
         check(!ApiTranslationText.isRequestEcho(request, "{\"text\":\"Hello,how are you?\"}"),
