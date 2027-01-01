@@ -33,4 +33,12 @@ assert 'MediaStore.ACTION_PICK_IMAGES' in activity
 assert 'isNetworkConnectionRequired()' in (d/'OfflineSpeech.java').read_text()
 assert 'SetVoice' not in activity # voice selection goes through offline-only wrapper
 assert 'getMessage()' not in (d/'Diagnostics.java').read_text()
+handle_frame = service.split('private void handleRecognized(', 1)[1].split('private void translateSource(', 1)[0]
+assert handle_frame.index('API_RETRY_DELAY_MS') < handle_frame.index('translateSource(source, true)')
+assert 'SystemClock.elapsedRealtime() - lastApiFailure < API_RETRY_DELAY_MS' in handle_frame
+assert 'if (usingApi) recentApiFailures.put(source, SystemClock.elapsedRealtime())' in service
+assert 'recentApiFailures.remove(source)' in service and 'recentApiFailures.clear()' in service
+voice = service.split('private void translateVoice(', 1)[1].split('private void drainVoice(', 1)[0]
+assert 'status = translated;' in voice and 'if (!screenEnabled) status = "翻译运行中 · " + message;' in voice
+assert 'translationFailureMessage(error)' in voice and 'error.getMessage()' not in voice
 print('PASS conditional capture paths, microphone-only authorization, minimal permissions, offline TTS selection and fixed diagnostic codes (source checks)')
