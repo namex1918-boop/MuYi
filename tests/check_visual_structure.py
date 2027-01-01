@@ -39,6 +39,8 @@ actions=activity.split('private void addTranslationActions(',1)[1].split('privat
 assert actions.count('R.drawable.ic_muyi_speak')==1 and 'if(!ManualLanguagePair.chinese(source))' in actions
 assert 'speech().speak(pair[0]' in actions and 'newPlainText("译文",pair[1])' in actions
 assert 'R.drawable.ic_muyi_retry' in actions and 'startManualTranslation(pair[0]' in actions
+assert 'if(ManualLanguagePair.historyHasLanguagePair(pair))' in actions
+assert '.setNegativeButton("取消",null).setPositiveButton("确认重试",(dialog,which)->translate.run())' in actions
 assert 'history.replaceResult(retry,result,pendingSource,pendingTarget)' in activity
 assert 'addPendingRow(true)' in activity
 composer=(base/'ComposerContainer.java').read_text()

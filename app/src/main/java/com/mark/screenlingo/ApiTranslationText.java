@@ -42,6 +42,23 @@ final class ApiTranslationText {
         return false;
     }
 
+    static boolean isRequestEcho(String userData, String reply) {
+        if (!reply.startsWith("{") || !reply.endsWith("}")) return false;
+        // JSONObject emits compact JSON. A provider may reformat the same envelope on output.
+        int matched = 0;
+        boolean insideString = false;
+        boolean escaped = false;
+        for (int i = 0; i < reply.length(); i++) {
+            char c = reply.charAt(i);
+            if (!insideString && (c == ' ' || c == '\t' || c == '\r' || c == '\n')) continue;
+            if (matched == userData.length() || userData.charAt(matched++) != c) return false;
+            if (escaped) escaped = false;
+            else if (insideString && c == '\\') escaped = true;
+            else if (c == '"') insideString = !insideString;
+        }
+        return matched == userData.length();
+    }
+
     private static String comparable(String text) {
         String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         return FORMATTING.matcher(normalized).replaceAll("");

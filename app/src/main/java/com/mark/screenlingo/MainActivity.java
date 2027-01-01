@@ -1180,8 +1180,19 @@ public final class MainActivity extends AppCompatActivity {
         ImageButton retry=translationAction(actions,R.drawable.ic_muyi_retry,"重试翻译");
         retry.setEnabled(!manualBusy);
         retry.setOnClickListener(v->{
-            if(historyAvailable())startManualTranslation(pair[0],source,
-                    ManualLanguagePair.historyTarget(pair,manualTarget()),pair);
+            if(!historyAvailable())return;
+            int retrySource=ManualLanguagePair.historySource(pair,manualSource());
+            int retryTarget=ManualLanguagePair.historyTarget(pair,manualTarget());
+            Runnable translate=()->startManualTranslation(pair[0],retrySource,retryTarget,pair);
+            if(ManualLanguagePair.historyHasLanguagePair(pair)){
+                translate.run();
+            }else{
+                new AlertDialog.Builder(this).setTitle("重试旧译文？")
+                        .setMessage("这条记录的语种信息不完整。将按"
+                                +ManualLanguagePair.SOURCES[retrySource]+" → "+TARGET_LABELS[retryTarget]
+                                +"重新翻译，成功后替换旧译文。")
+                        .setNegativeButton("取消",null).setPositiveButton("确认重试",(dialog,which)->translate.run()).show();
+            }
         });
         ImageButton copy=translationAction(actions,R.drawable.ic_muyi_copy,"复制译文");
         copy.setOnClickListener(v->{

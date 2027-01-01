@@ -30,6 +30,7 @@ public final class CaptureService extends Service {
     private static final String CHANNEL = "screenlingo_capture";
     private static final String STOP = "com.mark.screenlingo.STOP";
     private static final int NOTICE = 100;
+    private static final long API_RETRY_DELAY_MS = 15_000;
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private final Handler main = new Handler(Looper.getMainLooper());
     private HandlerThread captureThread;
@@ -90,6 +91,9 @@ public final class CaptureService extends Service {
     private int captureW, captureH;
     private final LinkedHashMap<String, String> recent = new LinkedHashMap<String, String>(32, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) { return size() > 24; }
+    };
+    private final LinkedHashMap<String, Long> recentApiFailures = new LinkedHashMap<String, Long>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) { return size() > 24; }
     };
     private final Runnable pollFrames = new Runnable() {
         @Override public void run() {
@@ -187,7 +191,12 @@ public final class CaptureService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void clearTranslationCache() { recent.clear(); lastSource = ""; lastTranslated = ""; }
+    private void clearTranslationCache() {
+        recent.clear();
+        recentApiFailures.clear();
+        lastSource = "";
+        lastTranslated = "";
+    }
 
     private void scheduleLanguageSwitch() {
         modelReady = false;
@@ -195,9 +204,7 @@ public final class CaptureService extends Service {
         stopVoiceRecognition();
         modelEpoch++;
         main.removeCallbacks(applyLanguage);
-        lastSource = "";
-        lastTranslated = "";
-        recent.clear();latestScreenTranslation="";latestVoiceTranslation="";latestTranslation="";
+        clearTranslationCache();latestScreenTranslation="";latestVoiceTranslation="";latestTranslation="";
         hideOverlay();
         SourceLanguage selected = SourceLanguage.selected(prefs);
         status = "翻译运行中 · 正在准备" + selected.nameChinese + "翻译模型";
@@ -217,9 +224,7 @@ public final class CaptureService extends Service {
         lastScan = 0;
         lastSuccess = 0;
         blankCount = 0;
-        lastSource = "";
-        lastTranslated = "";
-        recent.clear();
+        clearTranslationCache();
         if (selected.isChineseScript()||prefs.getBoolean("ai_enabled",false)||prefs.getBoolean("local_llm",false)) {
             activateLanguage(selected,epoch);
         } else {
@@ -480,17 +485,46 @@ public final class CaptureService extends Service {
             busy.set(false);
             return;
         }
+        Long lastApiFailure = recentApiFailures.get(source);
+        if (lastApiFailure != null && SystemClock.elapsedRealtime() - lastApiFailure < API_RETRY_DELAY_MS) {
+            busy.set(false);
+            return;
+        }
         translateSource(source, true);
     }
 
     private void translateSource(String source,boolean releaseBusy) {
         if(source==null||source.trim().isEmpty()||ended||!modelReady){if(releaseBusy)busy.set(false);return;}
         final long epoch=modelEpoch,frameEpoch=captureEpoch;
+        boolean usingApi = !activeLanguage.isChineseScript() && prefs.getBoolean("ai_enabled", false);
         translateWithEngine(source,new AiTranslator.Callback(){
-            public void success(String value){if(!ended&&modelReady&&epoch==modelEpoch&&frameEpoch==captureEpoch){recent.put(source,value);publish(source,value);}if(releaseBusy)busy.set(false);}
-            public void failure(Exception error){Diagnostics.record(CaptureService.this,"TRANSLATION_FAILED");if(!ended&&epoch==modelEpoch&&frameEpoch==captureEpoch){status="翻译运行中 · "+error.getMessage();updateNotice(status);hideOverlay();}if(releaseBusy)busy.set(false);}
+            public void success(String value) {
+                if (!ended && modelReady && epoch == modelEpoch && frameEpoch == captureEpoch) {
+                    recentApiFailures.remove(source);
+                    recent.put(source, value);
+                    publish(source, value);
+                }
+                if (releaseBusy) busy.set(false);
+            }
+            public void failure(Exception error) {
+                Diagnostics.record(CaptureService.this, "TRANSLATION_FAILED");
+                if (!ended && epoch == modelEpoch && frameEpoch == captureEpoch) {
+                    if (usingApi) recentApiFailures.put(source, SystemClock.elapsedRealtime());
+                    status = "翻译运行中 · " + translationFailureMessage(error);
+                    updateNotice(status);
+                    hideOverlay();
+                }
+                if (releaseBusy) busy.set(false);
+            }
         });
     }
+
+    private String translationFailureMessage(Exception error) {
+        // These exceptions carry app-defined messages, never response bodies or network details.
+        if (error instanceof AiTranslator.InvalidReply || error instanceof LocalTranslation.Problem) return error.getMessage();
+        return prefs.getBoolean("ai_enabled", false) ? "第三方翻译失败，请检查服务设置和网络" : "翻译失败，请检查所选模型";
+    }
+
     private void translateWithEngine(String source,AiTranslator.Callback cb){
         if(activeLanguage.isChineseScript()){try{cb.success(activeTarget.convert(source));}catch(Exception ex){cb.failure(new IllegalStateException("繁简转换失败",ex));}return;}
         if(prefs.getBoolean("ai_enabled",false)){
@@ -543,11 +577,26 @@ public final class CaptureService extends Service {
                 if(ended||epoch!=modelEpoch||generation!=voiceGeneration)return;
                 voiceBusy=false;
                 voiceText=value.trim();latestVoiceTranslation=voiceText;show(displayedScreenText);latestTranslation=voiceText.isEmpty()?latestScreenTranslation:(displayedScreenText.isEmpty()?"语音："+voiceText:displayedScreenText+"\n语音："+voiceText);
+                if (!screenEnabled) {
+                    String translated = "翻译运行中 · " + activeLanguage.nameChinese + " → " + activeTarget.label;
+                    if (!translated.equals(status)) {
+                        status = translated;
+                        updateNotice(status);
+                    }
+                }
                 final long subtitle=++subtitleGeneration;
                 main.postDelayed(()->{if(ended||subtitle!=subtitleGeneration)return;voiceText="";latestVoiceTranslation="";latestTranslation=latestScreenTranslation;if(displayedScreenText.isEmpty())hideOverlay();else show(displayedScreenText);},6500);
                 drainVoice();
             }
-            public void failure(Exception error){Diagnostics.record(CaptureService.this,"TRANSLATION_FAILED");if(ended||epoch!=modelEpoch||generation!=voiceGeneration)return;voiceBusy=false;updateNotice("语音翻译失败："+error.getMessage());drainVoice();}
+            public void failure(Exception error) {
+                Diagnostics.record(CaptureService.this, "TRANSLATION_FAILED");
+                if (ended || epoch != modelEpoch || generation != voiceGeneration) return;
+                voiceBusy = false;
+                String message = "语音翻译失败：" + translationFailureMessage(error);
+                if (!screenEnabled) status = "翻译运行中 · " + message;
+                updateNotice(message);
+                drainVoice();
+            }
         });
     }
     private void drainVoice() {
@@ -655,7 +704,7 @@ public final class CaptureService extends Service {
         if (aiTranslator != null) aiTranslator.close();
         if(localModel!=null)localModel.close();
         latestTranslation="";latestScreenTranslation="";latestVoiceTranslation="";
-        recent.clear();
+        clearTranslationCache();
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

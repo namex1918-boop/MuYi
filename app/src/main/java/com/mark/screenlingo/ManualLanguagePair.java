@@ -23,6 +23,9 @@ final class ManualLanguagePair {
         int stored=storedIndex(row,3,2);
         return stored>=0?stored:target(fallback);
     }
+    static boolean historyHasLanguagePair(String[] row){
+        return storedIndex(row,2,SOURCES.length)>=0 && storedIndex(row,3,2)>=0;
+    }
     private static int storedIndex(String[] row,int column,int maximum){
         if(row.length<=column)return -1;
         try{

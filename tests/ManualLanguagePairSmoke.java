@@ -13,6 +13,12 @@ public class ManualLanguagePairSmoke {
         check(ManualLanguagePair.historySource(new String[]{"中文","中文","-1","-1"},1)==ManualLanguagePair.TRADITIONAL);
         check(ManualLanguagePair.historySource(new String[]{"今日は","今天","-1","-1"},1)==0);
         check(ManualLanguagePair.historyTarget(new String[]{"Hallo","你好","2","1"},0)==1);
-        System.out.println("PASS language bounds, Chinese reverse and unsupported-direction guards");
+        check(ManualLanguagePair.historyHasLanguagePair(new String[]{"漢字","汉字","0","1"}));
+        check(!ManualLanguagePair.historyHasLanguagePair(new String[]{"Hallo","你好"}));
+        check(!ManualLanguagePair.historyHasLanguagePair(new String[]{"Hallo","你好","-1","1"}));
+        check(!ManualLanguagePair.historyHasLanguagePair(new String[]{"Hallo","你好","2","-1"}));
+        check(!ManualLanguagePair.historyHasLanguagePair(new String[]{"Hallo","你好","2","invalid"}));
+        check(!ManualLanguagePair.historyHasLanguagePair(new String[]{"Hallo","你好","5","1"}));
+        System.out.println("PASS language bounds, Chinese reverse and history language metadata");
     }
 }
