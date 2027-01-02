@@ -12,7 +12,7 @@ assert "if(index==HOME)" in header
 assert "LocalModels.selected(this)" in chat
 assert "shell(\"本地聊天\", LOCAL_CHAT)" in chat
 assert "attachComposer(input, chooser, action, info," in chat
-assert "new LocalChatModel(MainActivity.this, next.file)" in chat
+assert "new LocalChatModel(MainActivity.this, next.file, next.label)" in chat
 assert "new LocalChatSession(" in chat
 assert "setModelPath(file.getAbsolutePath())" in engine and "session.generateResponseAsync(" in engine
 assert "session::sizeInTokens" in engine and "session.cancelGenerateResponseAsync()" in engine

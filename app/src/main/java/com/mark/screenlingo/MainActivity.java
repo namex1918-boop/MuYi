@@ -264,11 +264,6 @@ public final class MainActivity extends AppCompatActivity {
             titleParams.width=dp(104);
             titleParams.gravity=Gravity.CENTER_HORIZONTAL;
             title.setContentDescription("MuYi");
-            ViewCompat.addAccessibilityAction(title,"打开诊断日志",(view,args)->{
-                if(view!=homeTitle)return false;
-                showDiagnostics();
-                return true;
-            });
         }
         header.addView(title,titleParams);body.addView(header,new LinearLayout.LayoutParams(-1,-2));
         scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);
@@ -472,6 +467,13 @@ public final class MainActivity extends AppCompatActivity {
             plus.setOnClickListener(v->{
                 if(currentPage==HOME && historyAvailable()){WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());switchSession("");}
             });
+        } else if (currentPage == LOCAL_CHAT) {
+            FrameLayout report = glassSurface(24);
+            ImageButton reportButton = iconButton(R.drawable.ic_nav_settings, "打开当前模型诊断报告", ink);
+            report.addView(reportButton, new FrameLayout.LayoutParams(-1, -1));
+            FrameLayout.LayoutParams right = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP|Gravity.END);
+            right.rightMargin = dp(16); right.topMargin = dp(8); homeOverlay.addView(report, right);
+            reportButton.setOnClickListener(v -> showModelReport());
         }
     }
     private void openDrawer(){
@@ -825,7 +827,7 @@ public final class MainActivity extends AppCompatActivity {
             if (chatPage != this) return;
             if (session != null) session.close();
             model = next;
-            session = next == null ? null : new LocalChatSession(new LocalChatModel(MainActivity.this, next.file),
+            session = next == null ? null : new LocalChatSession(new LocalChatModel(MainActivity.this, next.file, next.label),
                     LocalInference.WORKER, ui::post, this);
             chatStream.removeAllViews();
             answer = null;
@@ -1484,6 +1486,35 @@ public final class MainActivity extends AppCompatActivity {
         Button copy=button("复制",false);c.addView(copy);copy.setOnClickListener(v->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("MuYi diagnostics",Diagnostics.read(this)));});
         Button export=button("导出",false);c.addView(export);export.setOnClickListener(v->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"MuYi-diagnostics.txt"),EXPORT_LOG));
         Button clear=button("清除",false);c.addView(clear);clear.setOnClickListener(v->new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("清除诊断日志？").setNegativeButton("取消",null).setPositiveButton("清除",(dialog,w)->{Diagnostics.clear(this);showDiagnostics();}).show());
+    }
+    @android.annotation.SuppressLint("SetTextI18n")
+    private void showModelReport(){
+        LinearLayout content=shell("模型诊断报告",DIAGNOSTICS);LinearLayout c=card();content.addView(c);
+        LocalModels.Entry entry=LocalModels.selected(this);
+        if(entry==null){
+            c.addView(text("当前没有导入模型",18,ink,true));
+            c.addView(text("可从设置 → 本地模型导入 .task 文件后再运行诊断。",14,muted,false));
+            return;
+        }
+        c.addView(text(entry.label,18,ink,true));
+        LocalModelProfile profile=LocalModelProfile.fromLabel(entry.label);
+        c.addView(text("状态："+LocalModels.state(this,entry)+"\n文件大小："+(entry.file.length()/1048576)+" MB\n模型指纹："+LocalModels.fingerprint(entry)
+                +"\n模型族："+profile.family+" · 非思考控制："+(profile.noThinkSupported?"已按原生 /no_think 规则启用":"当前未确认支持，未添加控制指令"),14,muted,false));
+        gap(c,12);
+        Button run=button("重新运行独立诊断",true);c.addView(run);
+        TextView result=text("诊断不会计入 MuYi Bench。",14,muted,false);c.addView(result);
+        run.setOnClickListener(v->{
+            if(LocalInference.busy()){result.setText("本地引擎正忙，请等待当前任务完成。");return;}
+            run.setEnabled(false);result.setText("正在检查文件、加载模型并等待首次输出…");LocalModels.setState(this,entry,"检测中");
+            LocalInference.WORKER.execute(()->{LocalModelDiagnostic.Result report=LocalModelDiagnostic.run(getApplicationContext(),entry);ui.post(()->{
+                run.setEnabled(true);LocalModels.setState(this,entry,report.status);
+                result.setText("状态："+report.status+"\n失败阶段："+(report.failureStage.isEmpty()?"无":report.failureStage)
+                        +"\n错误类型："+(report.errorType.isEmpty()?"无":report.errorType)+"\n后端："+report.backend
+                        +"\n上下文："+report.contextTokens+" Tokens · 首次输出："+report.firstOutputMs+" ms · 总耗时："+report.inferenceMs+" ms"
+                        +"\n资源释放："+(report.released?"已完成":"等待原生任务安全结束")+"\n输出："+(report.output.isEmpty()?"（无输出）":report.output));
+            });});
+        });
+        gap(c,12);Button logs=button("查看完整诊断日志",false);c.addView(logs);logs.setOnClickListener(v->showDiagnostics());
     }
     private void showTtsSettings(){
         LinearLayout content=shell("文字朗读",SET_TTS);LinearLayout c=card();content.addView(c);

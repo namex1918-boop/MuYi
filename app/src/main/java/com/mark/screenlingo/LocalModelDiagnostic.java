@@ -39,7 +39,7 @@ final class LocalModelDiagnostic {
         final long bytes = entry.file.length();
         Diagnostics.record(context, "MODEL_CHECK_START", -1, id);
         Diagnostics.record(context, "MODEL_LOAD_START", -1, id);
-        final LocalChatModel probe = new LocalChatModel(context, entry.file);
+        final LocalChatModel probe = new LocalChatModel(context, entry.file, entry.label);
         final boolean[] cancelled = {false};
         final long loadStart = SystemClock.elapsedRealtime();
         FutureTask<String> task = new FutureTask<>(() -> {
