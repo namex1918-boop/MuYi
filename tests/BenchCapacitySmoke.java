@@ -51,6 +51,12 @@ public final class BenchCapacitySmoke {
             out.writeString(14, "<end_of_turn>");
         });
         require(BenchCapacity.parse(roles).inputUpperEstimate("abc", String::length) > 55);
+        byte[] withChannels = proto(out -> {
+            out.writeInt32(4, 2);
+            out.writeString(19, "thinking");
+            out.writeByteArray(8, proto(template -> template.writeString(2, "user:")));
+        });
+        require(BenchCapacity.parse(withChannels).inputUpperEstimate("abc", String::length) > 0);
 
         byte[] templates = proto(out -> {
             out.writeInt32(4, 2);
@@ -60,9 +66,16 @@ public final class BenchCapacitySmoke {
             }));
         });
         require(BenchCapacity.parse(templates).inputUpperEstimate("abc", String::length) == 34);
+        require(BenchCapacity.conservativeInputUpperEstimate("abc", String::length)
+                == 3 + BenchCapacity.FALLBACK_TEMPLATE_ALLOWANCE + 16);
+        for (BenchQuestions.Question question : BenchQuestions.ALL) {
+            int conservative = BenchCapacity.conservativeInputUpperEstimate(question.prompt,
+                    text -> (text.codePointCount(0, text.length()) + 1) / 2);
+            require(conservative <= BenchCapacity.INPUT_LIMIT);
+        }
         reject(proto(out -> out.writeInt32(4, 2)));
         reject(proto(out -> out.writeByteArray(8, proto(template -> template.writeString(2, "user:")))));
         reject(proto(out -> { out.writeInt32(4, 2); out.writeString(11, "user"); }));
-        reject(proto(out -> { out.writeRawBytes(legacy); out.writeByteArray(19, new byte[]{10, 0}); }));
+        reject(proto(out -> { out.writeRawBytes(legacy); out.writeString(22, "unknown"); }));
     }
 }

@@ -57,12 +57,7 @@ final class BenchRunner {
         run.suite = BenchQuestions.VERSION;
         run.dateMs = System.currentTimeMillis();
         run.loadMs = -1;
-        StringBuilder config = new StringBuilder();
-        for (int round = 0; round < (stable ? 3 : 1); round++) {
-            if (round > 0) config.append('\n');
-            config.append(BenchBackend.config(stable, round));
-        }
-        run.config = config.toString();
+        run.config = BenchBackend.config(stable, 0);
         total = BenchQuestions.ALL.size() * (stable ? 3 : 1);
     }
 
@@ -169,6 +164,12 @@ final class BenchRunner {
             long loadStarted = SystemClock.elapsedRealtime();
             backend.load();
             run.loadMs = SystemClock.elapsedRealtime() - loadStarted;
+            StringBuilder config = new StringBuilder();
+            for (int round = 0; round < (run.stable ? 3 : 1); round++) {
+                if (round > 0) config.append('\n');
+                config.append(backend.configDescription(run.stable, round));
+            }
+            run.config = config.toString();
             run.status = executeQuestions(backend);
         } catch (CancellationException error) {
             run.status = "已取消";

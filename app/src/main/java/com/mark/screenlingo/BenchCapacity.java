@@ -14,6 +14,10 @@ import java.util.zip.ZipFile;
 /** Reads only the small MediaPipe LlmParameters protobuf, never model weights. */
 final class BenchCapacity {
     static final int INPUT_LIMIT = 512;
+    // MediaPipe 0.10.27 exposes sizeInTokens for the prompt text, but not a public
+    // API that returns the native role-template expansion. Keep a visible allowance
+    // when a task's metadata cannot be decoded instead of rejecting the model.
+    static final int FALLBACK_TEMPLATE_ALLOWANCE = 64;
     private static final int METADATA_LIMIT = 128 * 1024;
     private static final int METADATA_MARKER_LIMIT = 512;
     // Include the BOS token and padding for the native template/tokenizer boundary.
@@ -29,10 +33,19 @@ final class BenchCapacity {
 
     static BenchCapacity read(File file) throws IOException {
         try (ZipFile archive = new ZipFile(file)) {
-            ZipEntry metadata = archive.getEntry("METADATA");
-            if (metadata == null || metadata.isDirectory() || metadata.getSize() <= 0
-                    || metadata.getSize() > METADATA_LIMIT
-                    || archive.stream().filter(entry -> entry.getName().equals("METADATA")).limit(2).count() != 1) {
+            ZipEntry metadata = null;
+            int matches = 0;
+            var entries = archive.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry candidate = entries.nextElement();
+                String name = candidate.getName();
+                if (name.equalsIgnoreCase("METADATA") || name.toUpperCase(java.util.Locale.ROOT).endsWith("/METADATA")) {
+                    metadata = candidate;
+                    matches++;
+                }
+            }
+            if (metadata == null || matches != 1 || metadata.isDirectory() || metadata.getSize() <= 0
+                    || metadata.getSize() > METADATA_LIMIT) {
                 throw unknown();
             }
             byte[] bytes = new byte[(int) metadata.getSize()];
@@ -64,7 +77,7 @@ final class BenchCapacity {
                     // Known model/normalization fields do not install additional prompt roles.
                     int field = tag >>> 3;
                     if ((field != 1 && field != 2 && field != 3 && field != 5 && field != 7
-                            && field != 9 && field != 12 && field != 16 && field != 18
+                            && field != 9 && field != 12 && field != 16 && field != 18 && field != 19
                             && field != 20 && field != 21) || !in.skipField(tag)) throw unknown();
                 }
             }
@@ -127,6 +140,13 @@ final class BenchCapacity {
         int joined = tokens.applyAsInt(wrapped.toString());
         if (joined <= 0) throw unknown();
         return (int) Math.min(Integer.MAX_VALUE, Math.max(joined, total) + RESERVE);
+    }
+
+    static int conservativeInputUpperEstimate(String prompt, ToIntFunction<String> tokens) throws IOException {
+        int promptTokens = tokens.applyAsInt(prompt);
+        if (promptTokens <= 0) throw unknown();
+        long estimate = (long) promptTokens + FALLBACK_TEMPLATE_ALLOWANCE + RESERVE;
+        return (int) Math.min(Integer.MAX_VALUE, estimate);
     }
 
     private static int markerTokens(String value, ToIntFunction<String> tokens) throws IOException {
