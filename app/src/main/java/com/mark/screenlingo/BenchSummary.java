@@ -52,6 +52,7 @@ final class BenchSummary {
     static String averages(BenchHistory.Run run, int round) {
         if (!BenchQuestions.VERSION.equals(run.suite)) return "旧题库 · 请查看原始记录";
         int count = 0;
+        int scored = 0;
         double reading = 0;
         double translation = 0;
         boolean manual = false;
@@ -60,14 +61,18 @@ final class BenchSummary {
             if (trial.round != round || trial.index < 0 || trial.index >= BenchQuestions.ALL.size()) continue;
             BenchQuestions.Question question = BenchQuestions.ALL.get(trial.index);
             Score score = score(trial, question);
+            if (trial.error.isEmpty()) count++;
             if (!score.complete()) continue;
-            count++;
+            scored++;
             if (question.reading) reading += score.total();
             else translation += score.total();
             manual |= score.manual;
             estimated |= score.hasEstimate;
         }
-        if (count != BenchQuestions.ALL.size()) return "已计分 " + count + "/6 题 · 待完成或复核后显示平均分";
+        if (scored != BenchQuestions.ALL.size()) {
+            return "推理已完成" + count + "/6题，最终评分已完成" + scored + "/6题"
+                    + " · 确定/估算分数已保留，待复核项目未计为零分";
+        }
         return "阅读 " + Math.round(reading / 3) + " · 翻译 " + Math.round(translation / 3)
                 + " · 综合 " + Math.round((reading + translation) / 6) + " 分"
                 + provenance(manual, estimated);
