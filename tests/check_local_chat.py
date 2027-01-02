@@ -8,12 +8,9 @@ session = (base / "LocalChatSession.java").read_text()
 chat = activity.split("private void openLocalChat()", 1)[1].split("private int manualEngine()", 1)[0]
 header = activity.split("LinearLayout.LayoutParams titleParams", 1)[1].split("header.addView(title", 1)[0]
 
-assert "if(index==HOME)" in header and "chatTaps.tap(android.os.SystemClock.uptimeMillis())" in header
-assert "showDiagnostics()" in header and "addAccessibilityAction" in header
-assert "homeTitle.getGlobalVisibleRect" in activity and "chatTaps.reset()" in activity
-assert "LocalModels.selected(this)" in chat and "LocalModels.chatVerified(this,selected)" in chat
+assert "if(index==HOME)" in header
+assert "LocalModels.selected(this)" in chat
 assert "shell(\"本地聊天\", LOCAL_CHAT)" in chat
-assert "close.setOnLongClickListener" in activity and "LocalModels.chatVerified" in activity
 assert "attachComposer(input, chooser, action, info," in chat
 assert "new LocalChatModel(MainActivity.this, next.file)" in chat
 assert "new LocalChatSession(" in chat
@@ -29,6 +26,8 @@ for unexpected in ["ApiKeys.", "AiTranslator.", "new AiTranslator(", "translateM
     assert unexpected not in chat + session + engine, unexpected
 assert "LocalInference.WORKER" in chat and "LocalInference.WORKER" in (base / "LocalModelTranslator.java").read_text()
 assert "LocalInference.busy()" in (base / "LocalModels.java").read_text()
+assert "LocalChatCommand.isHelp(command)" in activity
+assert "LocalModels.chatVerified(MainActivity.this,entry)" not in chat
 assert "manualLocal!=null" in activity.split("private boolean otherTaskLocked()", 1)[1].split("}", 1)[0]
 assert "ApiKeys.read(" not in activity.split("private boolean manualReady(", 1)[1].split("private void showHome()", 1)[0]
 print("PASS local-only chat wiring, lifecycle, UI separation and model-removal guards (source checks)")

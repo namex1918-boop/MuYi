@@ -45,12 +45,18 @@ final class LocalModels {
         prefs(c).edit().putString(SELECTED,e.id).apply();return true;
     }
     static String fingerprint(Entry e){return e.id+":"+e.file.length()+":"+e.file.lastModified();}
+    static String state(Context c, Entry e) {
+        return e == null ? "未导入" : prefs(c).getString("model_state_" + e.id, "未检测");
+    }
+    static void setState(Context c, Entry e, String value) {
+        if (e != null) prefs(c).edit().putString("model_state_" + e.id, value).apply();
+    }
     static boolean chatVerified(Context c,Entry e){return e!=null&&e.file.isFile()&&fingerprint(e).equals(prefs(c).getString("chat_verified_"+e.id,""));}
     static void markChat(Context c,Entry e,boolean passed){if(e!=null){SharedPreferences.Editor edit=prefs(c).edit();if(passed&&e.file.isFile())edit.putString("chat_verified_"+e.id,fingerprint(e));else edit.remove("chat_verified_"+e.id);edit.apply();}}
     static boolean remove(Context c,Entry e) {
         if(e==null||LocalInference.busy()||!e.file.delete())return false;
         SharedPreferences prefs=prefs(c);
-        SharedPreferences.Editor edit=prefs.edit().remove("model_name_"+e.id).remove("chat_verified_"+e.id);
+        SharedPreferences.Editor edit=prefs.edit().remove("model_name_"+e.id).remove("chat_verified_"+e.id).remove("model_state_"+e.id);
         if(e.id.equals(prefs.getString(SELECTED,LEGACY)))edit.remove(SELECTED);
         edit.apply();
         return true;

@@ -99,8 +99,6 @@ public final class MainActivity extends AppCompatActivity {
     private FrameLayout homeOverlay,drawerLayer;
     private FrameLayout drawerSurface;
     private com.example.liquidglass.LiquidGlassView drawerGlass;
-    private final FiveTapGate chatTaps = new FiveTapGate();
-    private final Rect titleArea = new Rect();
     private TextView homeTitle;
     private ChatPage chatPage;
     private OfflineSpeech tts;
@@ -265,10 +263,7 @@ public final class MainActivity extends AppCompatActivity {
             homeTitle=title;
             titleParams.width=dp(104);
             titleParams.gravity=Gravity.CENTER_HORIZONTAL;
-            title.setContentDescription("MuYi，快速连点五次打开诊断日志");
-            title.setOnClickListener(v->{
-                if(v==homeTitle && chatTaps.tap(android.os.SystemClock.uptimeMillis())) showDiagnostics();
-            });
+            title.setContentDescription("MuYi");
             ViewCompat.addAccessibilityAction(title,"打开诊断日志",(view,args)->{
                 if(view!=homeTitle)return false;
                 showDiagnostics();
@@ -425,18 +420,12 @@ public final class MainActivity extends AppCompatActivity {
     private int manualSource(){return ManualLanguagePair.source(prefs.getInt("manual_source",SourceLanguage.selected(prefs).ordinal()));}
     private int manualTarget(){return ManualLanguagePair.target(prefs.getInt("home_target_v1491",0));}
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (homeTitle != null && event.getActionMasked() == MotionEvent.ACTION_DOWN
-                && (!homeTitle.getGlobalVisibleRect(titleArea)
-                || !titleArea.contains((int)event.getX(),(int)event.getY()))) chatTaps.reset();
-        if (event.getActionMasked() == MotionEvent.ACTION_CANCEL
-                || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) chatTaps.reset();
         return super.dispatchTouchEvent(event);
     }
 
     private void detachHomeOverlay(){
         homeTitle=null;
-        chatTaps.reset();
-        if(chatPage!=null){chatPage.session.close();chatPage=null;}
+        if(chatPage!=null){if(chatPage.session!=null)chatPage.session.close();chatPage=null;}
         removeOptionsImmediately();removeDrawerImmediately();
         if(homeGlass!=null){homeGlass.setEnableDynamicBackground(false);homeGlass.setBackdropSource(null);}
         if(menuGlass!=null){menuGlass.setEnableDynamicBackground(false);menuGlass.setBackdropSource(null);}
@@ -486,7 +475,6 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
     private void openDrawer(){
-        chatTaps.reset();
         if(drawerLayer!=null||optionLayer!=null||optionWaiting)return;
         if(manualInput!=null)manualInput.clearFocus();
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -763,10 +751,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void openLocalChat() {
-        chatTaps.reset();
-        if(currentPage!=HOME||!resumed||optionLayer!=null||optionWaiting||drawerLayer!=null||manualBusy||locked()||importingBackground||LocalInference.busy())return;
+        if(currentPage!=HOME||!resumed||optionLayer!=null||optionWaiting||drawerLayer!=null||manualBusy||locked()||importingBackground)return;
+        if (LocalInference.busy()) { Toast.makeText(this,"本地引擎正忙，请等待当前任务完成",Toast.LENGTH_SHORT).show(); return; }
         LocalModels.Entry selected=LocalModels.selected(this);
-        if(!LocalModels.chatVerified(this,selected))return;
         WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());
         if(manualInput!=null)manualInput.clearFocus();
         shell("本地聊天", LOCAL_CHAT);
@@ -824,7 +811,7 @@ public final class MainActivity extends AppCompatActivity {
             wrap.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
                 if (chatPage != this || b - t == ob - ot) return;
                 updatePagePadding();
-                if (session.busy() || session.hasTurns()) scrollToChatEnd();
+                if (session != null && (session.busy() || session.hasTurns())) scrollToChatEnd();
             });
             scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
                 if (chatPage == this && b - t < ob - ot && input.hasFocus()) scrollToChatEnd();
@@ -838,7 +825,7 @@ public final class MainActivity extends AppCompatActivity {
             if (chatPage != this) return;
             if (session != null) session.close();
             model = next;
-            session = new LocalChatSession(new LocalChatModel(MainActivity.this, next.file),
+            session = next == null ? null : new LocalChatSession(new LocalChatModel(MainActivity.this, next.file),
                     LocalInference.WORKER, ui::post, this);
             chatStream.removeAllViews();
             answer = null;
@@ -846,19 +833,19 @@ public final class MainActivity extends AppCompatActivity {
             intro.setVisibility(View.VISIBLE);
             info.setVisibility(View.GONE);
             input.setText("");
-            chooser.setText(getString(R.string.chat_model_name, next.label));
-            chooser.setContentDescription("本地模型 " + next.label + "，选择聊天模型");
+            chooser.setText(next == null ? "管理本地模型" : getString(R.string.chat_model_name, next.label));
+            chooser.setContentDescription(next == null ? "尚未导入本地模型，打开模型管理" : "本地模型 " + next.label + "，选择聊天模型");
             updateControls();
             scroll.scrollTo(0, 0);
         }
 
         private void confirmReset(LocalModels.Entry next) {
             if (chatPage != this) return;
-            if (!session.busy() && !session.hasTurns() && input.length() == 0) {
+            if (session != null && !session.busy() && !session.hasTurns() && input.length() == 0) {
                 reset(next);
                 return;
             }
-            boolean switching = !model.id.equals(next.id);
+            boolean switching = model == null || !model.id.equals(next.id);
             new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
                     .setTitle(switching ? "切换聊天模型？" : "新建本地对话？")
                     .setMessage("继续会清空本次聊天和草稿。翻译记录会保留。")
@@ -867,29 +854,28 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         private void pickModel() {
-            if (chatPage != this || session.busy()) return;
+            if (chatPage != this || session != null && session.busy()) return;
             List<LocalModels.Entry> models = LocalModels.entries(MainActivity.this);
-            models.removeIf(entry->!LocalModels.chatVerified(MainActivity.this,entry));
-            if(models.isEmpty())return;
+            if (models.isEmpty()) { showSettingsDetail(SET_MODELS); return; }
             String[] labels = new String[models.size()];
             int selected = -1;
             for (int i = 0; i < labels.length; i++) {
                 LocalModels.Entry item = models.get(i);
                 labels[i] = item.label;
-                if (model.id.equals(item.id)) selected = i;
+                if (model != null && model.id.equals(item.id)) selected = i;
             }
             new com.google.android.material.dialog.MaterialAlertDialogBuilder(MainActivity.this)
                     .setTitle("选择聊天模型")
                     .setSingleChoiceItems(labels, selected, (dialog, index) -> {
                         dialog.dismiss();
                         LocalModels.Entry item = models.get(index);
-                        if (!model.id.equals(item.id)) confirmReset(item);
+                        if (model == null || !model.id.equals(item.id)) confirmReset(item);
                     })
                     .setNegativeButton("取消", null).show();
         }
 
         private void updateControls() {
-            boolean busy = session.busy();
+            boolean busy = session != null && session.busy();
             boolean enabled = busy || !input.getText().toString().trim().isEmpty();
             int next = busy ? 2 : enabled ? 1 : 0;
             if (controlState == next) return;
@@ -906,12 +892,18 @@ public final class MainActivity extends AppCompatActivity {
 
         private void sendOrStop() {
             if (chatPage != this) return;
+            if (session == null) {
+                info.setText("尚未导入本地模型，请先打开模型管理。");
+                info.setVisibility(View.VISIBLE);
+                return;
+            }
             if (session.busy()) {
                 session.stop();
                 return;
             }
             String question = input.getText().toString().trim();
             if (!session.send(question)) return;
+            LocalModels.setState(MainActivity.this, model, "推理中");
             WindowCompat.getInsetsController(getWindow(), root).hide(WindowInsetsCompat.Type.ime());
             input.clearFocus();
             input.setText("");
@@ -954,6 +946,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @Override public void success(String value) {
+            LocalModels.setState(MainActivity.this, model, "检测通过");
             preview(value);
             answer = null;
             while (chatStream.getChildCount() > LocalChatSession.DISPLAY_TURNS * 2) chatStream.removeViews(0, 2);
@@ -961,6 +954,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @Override public void failure(String question, String reason) {
+            LocalModels.setState(MainActivity.this, model, reason.contains("超时") ? "推理超时" : "检测失败");
             removeDots();
             chatStream.removeViews(chatStream.getChildCount() - 2, 2);
             answer = null;
@@ -980,7 +974,6 @@ public final class MainActivity extends AppCompatActivity {
         return homeIme.bottom>homeSafe.bottom+dp(8)||(insets!=null&&insets.isVisible(WindowInsetsCompat.Type.ime()));
     }
     private void requestOptions(){
-        chatTaps.reset();
         if(manualBusy||optionWaiting||optionLayer!=null||currentPage!=HOME)return;
         optionRestoreIme=keyboardVisible()&&manualInput!=null&&manualInput.hasFocus();
         optionWaiting=true;final int generation=++optionGeneration;
@@ -1262,7 +1255,16 @@ public final class MainActivity extends AppCompatActivity {
         renderConversation(retry==null,retry==null&&success);
     }
     private void translateManual(){
-        startManualTranslation(manualDraft.trim(),manualSource(),manualTarget(),null);
+        String command = manualDraft == null ? "" : manualDraft.trim();
+        if (LocalChatCommand.isHelp(command)) {
+            manualDraft = "";
+            if (manualInput != null) manualInput.setText("");
+            if (manualInput != null) manualInput.clearFocus();
+            WindowCompat.getInsetsController(getWindow(), root).hide(WindowInsetsCompat.Type.ime());
+            openLocalChat();
+            return;
+        }
+        startManualTranslation(command,manualSource(),manualTarget(),null);
     }
     private void startManualTranslation(String original,int sourceIndex,int targetIndex,String[] retry){
         if(currentPage!=HOME||manualBusy||optionWaiting||optionLayer!=null||original.isEmpty())return;
@@ -1988,6 +1990,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         public boolean performClick(){super.performClick();return true;}
     }
+    @android.annotation.SuppressLint("SetTextI18n")
     private void addAiSettings(LinearLayout content){
         LinearLayout ai=card();modelSettingsAnchor=ai;content.addView(ai);ai.addView(text("导入的本地模型",18,ink,true));gap(ai,8);
         LinearLayout local=column();ai.addView(local);
@@ -2007,30 +2010,48 @@ public final class MainActivity extends AppCompatActivity {
                 else confirmExternalDownload("Hugging Face","https://huggingface.co/litert-community/Gemma3-1B-IT");
             }).setNegativeButton("取消",null).show());gap(local,8);
         }
+        TextView localResult=text("",13,muted,false);local.addView(localResult);
         for(LocalModels.Entry e:localEntries){
             gap(local,8);
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView modelName=text(e.label+"\n"+(e.file.length()/1048576)+" MB"+(chosenModel!=null&&e.id.equals(chosenModel.id)?" · 当前模型":""),13,ink,false);
+            TextView modelName=text(e.label+"\n"+(e.file.length()/1048576)+" MB · "+LocalModels.state(this,e)+(chosenModel!=null&&e.id.equals(chosenModel.id)?" · 当前模型":""),13,ink,false);
             row.addView(modelName,new LinearLayout.LayoutParams(0,-2,1));
+            Button diagnose=button("诊断",false);row.addView(diagnose,new LinearLayout.LayoutParams(dp(78),dp(48)));
             Button remove=button("删除",false);row.addView(remove,new LinearLayout.LayoutParams(dp(78),dp(48)));local.addView(row);
+            diagnose.setOnClickListener(v -> {
+                if (LocalInference.busy() || locked()) { localResult.setText("本地引擎正忙，请等待当前任务完成"); return; }
+                diagnose.setEnabled(false); modelName.setText(e.label+"\n"+(e.file.length()/1048576)+" MB · 检测中…");
+                LocalModels.setState(this,e,"检测中");
+                LocalInference.WORKER.execute(() -> {
+                    LocalModelDiagnostic.Result result = LocalModelDiagnostic.run(getApplicationContext(),e);
+                    ui.post(() -> {
+                        diagnose.setEnabled(true);
+                        LocalModels.setState(this,e,result.status);
+                        modelName.setText(e.label+"\n"+(e.file.length()/1048576)+" MB · "+result.status);
+                        localResult.setText("诊断 "+result.status+" · "+result.failureStage+" · "+result.errorType
+                                +"\n后端："+result.backend+"\n上下文："+result.contextTokens+" Tokens · 加载/推理 "+result.inferenceMs+" ms"
+                                +"\n输出："+(result.output.isEmpty()?"（无输出）":result.output));
+                    });
+                });
+            });
             remove.setOnClickListener(v->{if(locked()||LocalInference.busy()){Toast.makeText(this,"请先停止翻译和测试",Toast.LENGTH_SHORT).show();return;}
                 new AlertDialog.Builder(this).setTitle("删除模型？").setMessage(e.label+" 将从 MuYi 中删除，原下载文件不受影响。").setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->{if(!locked()){if(LocalModels.remove(this,e))showSettingsDetail(SET_MODELS);else Toast.makeText(this,"删除失败",Toast.LENGTH_SHORT).show();}}).show();});
         }
         Button importFile=button("导入本地模型",false);local.addView(importFile);
-        Button testLocal=button("测试本地模型",false);local.addView(testLocal);TextView localResult=text("",13,muted,false);local.addView(localResult);
+        Button testLocal=button("测试本地翻译",false);local.addView(testLocal);
         testLocal.setOnClickListener(v->{if(locked()){localResult.setText("请先停止翻译和导入");return;}if(!LocalModelTranslator.ready(this)){localResult.setText("请先导入模型");return;}testingLocal=true;testLocal.setEnabled(false);localResult.setText("正在端侧推理…");
             LocalModelTranslator probe=new LocalModelTranslator(getApplicationContext(),ui);long t=android.os.SystemClock.elapsedRealtime();
             probe.translate("Hello, how are you?","英语",TargetLanguage.selected(prefs),new AiTranslator.Callback(){public void success(String value){testingLocal=false;testLocal.setEnabled(true);localResult.setText(getString(R.string.local_test_success,android.os.SystemClock.elapsedRealtime()-t,value));probe.close();}public void failure(Exception error){testingLocal=false;testLocal.setEnabled(true);localResult.setText(error.getMessage());probe.close();}});
         });
-        Button dialogTest=button("测试模型对话能力",false);local.addView(dialogTest);
+        Button dialogTest=button("兼容性快速检测",false);local.addView(dialogTest);
         dialogTest.setOnClickListener(v->{
             LocalModels.Entry entry=LocalModels.selected(this);if(entry==null||locked()||LocalInference.busy())return;
-            testingLocal=true;dialogTest.setEnabled(false);localResult.setText("正在进行本机模型能力测试…");
+            testingLocal=true;dialogTest.setEnabled(false);localResult.setText("正在进行本机模型兼容性检测…");
             LocalModels.markChat(this,entry,false);LocalInference.WORKER.execute(()->{
                 LocalChatModel probe=new LocalChatModel(getApplicationContext(),entry.file);boolean success=false;
-                try{long t=android.os.SystemClock.elapsedRealtime();String answer=probe.generate(java.util.Collections.emptyList(),"Please reply with exactly the word MUYI_OK.",()->false,value->{});success=answer!=null&&answer.toUpperCase(java.util.Locale.ROOT).contains("MUYI_OK");Diagnostics.record(this,success?"MODEL_READY":"CHAT_TEST_FAILED",android.os.SystemClock.elapsedRealtime()-t);}
+                try{long t=android.os.SystemClock.elapsedRealtime();LocalModels.setState(this,entry,"检测中");String answer=probe.generate(java.util.Collections.emptyList(),"1+1等于多少？只输出答案。",()->false,value->{});success=answer!=null&&!answer.trim().isEmpty();Diagnostics.record(this,success?"MODEL_CHECK_PASSED":"MODEL_CHECK_FAILED",android.os.SystemClock.elapsedRealtime()-t);}
                 catch(Exception|LinkageError|OutOfMemoryError ex){Diagnostics.record(this,"CHAT_TEST_FAILED");}finally{probe.release();}
-                final boolean passed=success;LocalModels.markChat(this,entry,passed);ui.post(()->{testingLocal=false;if(!isDestroyed()){dialogTest.setEnabled(true);localResult.setText(passed?"模型测试通过":"模型未通过对话测试");}});
+                final boolean passed=success;LocalModels.markChat(this,entry,passed);LocalModels.setState(this,entry,passed?"检测通过":"检测失败");ui.post(()->{testingLocal=false;if(!isDestroyed()){dialogTest.setEnabled(true);localResult.setText(passed?"模型检测通过（回答错误不等于无法运行）":"模型未通过兼容性检测");}});
             });
         });
         gap(local, 12);
@@ -2739,9 +2760,9 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; resumePermissionStart(); ui.removeCallbacks(refresh); ui.post(refresh);
     }
-    @Override protected void onPause() { if(tts!=null)tts.stop();chatTaps.reset();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
+    @Override protected void onPause() { if(tts!=null)tts.stop();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
     @Override protected void onStop() {
-        if(chatPage!=null)chatPage.session.suspend();
+        if(chatPage!=null && chatPage.session!=null)chatPage.session.suspend();
         if (benchPanel != null) benchPanel.detach();
         super.onStop();
     }
