@@ -101,6 +101,9 @@ public final class MainActivity extends AppCompatActivity {
     private com.example.liquidglass.LiquidGlassView drawerGlass;
     private TextView homeTitle;
     private ChatPage chatPage;
+    private java.util.ArrayList<String> savedLocalChat;
+    private String savedLocalChatModel="";
+    private String savedLocalChatDraft="";
     private OfflineSpeech tts;
     private OfflineSpeech speech(){if(tts==null)tts=new OfflineSpeech(this);return tts;}
     private boolean localAvailable, apiAvailable;
@@ -170,15 +173,17 @@ public final class MainActivity extends AppCompatActivity {
         try{history=TranslationHistory.load(historyFile());}catch(IOException e){Toast.makeText(this,"无法读取翻译历史",Toast.LENGTH_SHORT).show();}
         if(state==null)history.fresh();else if(state.containsKey("active_history"))history.open(state.getString("active_history",""));
         syncConversation();
-        if(state!=null){manualDraft=state.getString("draft","");manualResult=state.getString("result","");manualStatus=state.getString("manualStatus","");java.util.ArrayList<String> saved=state.getStringArrayList("conversation");if(saved!=null&&history.sessions.isEmpty()){for(int i=0;i+1<saved.size();i+=2)history.append(saved.get(i),saved.get(i+1));syncConversation();saveHistory();}}
+        if(state!=null){manualDraft=state.getString("draft","");manualResult=state.getString("result","");manualStatus=state.getString("manualStatus","");savedLocalChat=state.getStringArrayList("local_chat");savedLocalChatModel=state.getString("local_chat_model","");savedLocalChatDraft=state.getString("local_chat_draft","");java.util.ArrayList<String> saved=state.getStringArrayList("conversation");if(saved!=null&&history.sessions.isEmpty()){for(int i=0;i+1<saved.size();i+=2)history.append(saved.get(i),saved.get(i+1));syncConversation();saveHistory();}}
         updatePalette();showPage(!prefs.getBoolean("welcome_completed",false)?WELCOME:(state==null?HOME:state.getInt("page",HOME)));scheduleBlur();
     }
-    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage==LOCAL_CHAT?HOME:currentPage);state.putInt("detail_return",detailReturnPage);
+    @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage);state.putInt("detail_return",detailReturnPage);
         state.putInt("api_editor", apiEditor);
         if (scroll != null && settingsSurface(currentPage)) detailScroll.put(currentPage, scroll.getScrollY());
         int[] offsets = new int[BENCH + 1];
         for (int i = 0; i < offsets.length; i++) offsets[i] = detailScroll.get(i);
-        state.putIntArray("detail_scroll", offsets);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy&&pendingRetry==null?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
+        state.putIntArray("detail_scroll", offsets);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy&&pendingRetry==null?pendingOriginal:manualDraft);state.putString("local_chat_draft",chatPage==null?"":chatPage.input.getText().toString());state.putString("manualStatus",manualBusy?"":manualStatus);
+        if(chatPage!=null&&chatPage.session!=null){java.util.ArrayList<String> saved=new java.util.ArrayList<>();for(LocalChatSession.Turn turn:chatPage.session.historySnapshot()){saved.add(turn.question);saved.add(turn.answer);}state.putStringArrayList("local_chat",saved);state.putString("local_chat_model",chatPage.model==null?"":chatPage.model.id);}
+        super.onSaveInstanceState(state);}
     private File historyFile(){return new File(getFilesDir(),"translation_history.bin");}
     private void syncConversation(){conversation.clear();TranslationHistory.Session current=history.current();if(current!=null)conversation.addAll(current.rows);}
     private void saveHistory(){try{history.save(historyFile());}catch(IOException e){Toast.makeText(this,"历史保存失败，请检查存储空间",Toast.LENGTH_LONG).show();}}
@@ -186,7 +191,7 @@ public final class MainActivity extends AppCompatActivity {
     private void switchSession(String id){if(!historyAvailable())return;history.open(id);syncConversation();manualDraft="";manualStatus="";manualResult="";saveHistory();showHome();}
     private void showPage(int index){
         if (index == BENCH) { showBench(); return; }
-        if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_EDIT&&apiEditor>=0&&apiEditor<providerNames.length)editApi(apiEditor);else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else if(index==SET_TTS)showTtsSettings();else if(index==DIAGNOSTICS)showDiagnostics();else showHome();
+        if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_EDIT&&apiEditor>=0&&apiEditor<providerNames.length)editApi(apiEditor);else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else if(index==SET_TTS)showTtsSettings();else if(index==DIAGNOSTICS)showDiagnostics();else if(index==LOCAL_CHAT)showLocalChatPage();else showHome();
     }
     private void ensureShell(int index){
         if(root!=null)return;
@@ -236,14 +241,15 @@ public final class MainActivity extends AppCompatActivity {
         if (scroll != null && settingsSurface(previous)) detailScroll.put(previous, oldScroll);
         if(root!=null&&!poppingPage&&previous!=index){
             if(index<=SETTINGS||index==WELCOME)backPages.clear();
-            else if(previous!=WELCOME&&previous!=LOCAL_CHAT&&previous!=DIAGNOSTICS){if(backPages.size()>=12)backPages.removeFirst();backPages.addLast(previous);}
+            else if(previous!=WELCOME){if(backPages.size()>=12)backPages.removeFirst();backPages.addLast(previous);}
             if(index>SETTINGS&&previous<=SETTINGS)detailReturnPage=previous;
         }
         java.util.Arrays.fill(packStatus,null);java.util.Arrays.fill(packButton,null);java.util.Arrays.fill(packProgress,null);packSummary=null;welcomeNext=null;
         boolean oldSensitive=isSensitive(previous),newSensitive=isSensitive(index);
         final int transition=++secureGeneration;
         if(newSensitive||oldSensitive)getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        detachHomeOverlay();currentPage=index;backgroundPreview=null;
+        boolean preserveChat = chatPage != null && index != HOME;
+        detachHomeOverlay(!preserveChat);currentPage=index;backgroundPreview=null;
         speechDownloadStatus=null;speechProgressBar=null;
         status=null;homeSummary=null;screenResult=null;voiceResult=null;engineSummary=null;start=null;
         modeGroup=null;audioSourceGroup=null;engineGroup=null;languageGroup=null;targetGroup=null;manualSourceGroup=null;manualTargetGroup=null;manualInput=null;manualButton=null;sourceButton=null;targetButton=null;languagePicker=null;modelPicker=null;apiPicker=null;
@@ -418,9 +424,10 @@ public final class MainActivity extends AppCompatActivity {
         return super.dispatchTouchEvent(event);
     }
 
-    private void detachHomeOverlay(){
+    private void detachHomeOverlay(){ detachHomeOverlay(true); }
+    private void detachHomeOverlay(boolean closeChat){
         homeTitle=null;
-        if(chatPage!=null){if(chatPage.session!=null)chatPage.session.close();chatPage=null;}
+        if(closeChat && chatPage!=null){if(chatPage.session!=null)chatPage.session.close();chatPage=null;}
         removeOptionsImmediately();removeDrawerImmediately();
         if(homeGlass!=null){homeGlass.setEnableDynamicBackground(false);homeGlass.setBackdropSource(null);}
         if(menuGlass!=null){menuGlass.setEnableDynamicBackground(false);menuGlass.setBackdropSource(null);}
@@ -755,12 +762,24 @@ public final class MainActivity extends AppCompatActivity {
     private void openLocalChat() {
         if(currentPage!=HOME||!resumed||optionLayer!=null||optionWaiting||drawerLayer!=null||manualBusy||locked()||importingBackground)return;
         if (LocalInference.busy()) { Toast.makeText(this,"本地引擎正忙，请等待当前任务完成",Toast.LENGTH_SHORT).show(); return; }
+        showLocalChatPage();
+    }
+    private void showLocalChatPage() {
         LocalModels.Entry selected=LocalModels.selected(this);
         WindowCompat.getInsetsController(getWindow(),root).hide(WindowInsetsCompat.Type.ime());
         if(manualInput!=null)manualInput.clearFocus();
         shell("本地聊天", LOCAL_CHAT);
-        chatPage = new ChatPage();
+        if (chatPage == null) chatPage = new ChatPage();
         chatPage.mount(selected);
+        if (savedLocalChat != null && chatPage.session != null
+                && (savedLocalChatModel.isEmpty() || chatPage.model.id.equals(savedLocalChatModel))) {
+            java.util.ArrayList<LocalChatSession.Turn> restored = new java.util.ArrayList<>();
+            for (int i=0;i+1<savedLocalChat.size();i+=2) restored.add(new LocalChatSession.Turn(savedLocalChat.get(i),savedLocalChat.get(i+1)));
+            chatPage.session.restoreHistory(restored);
+            chatPage.input.setText(savedLocalChatDraft);
+            chatPage.restoreTurns();
+            savedLocalChat = null;
+        }
     }
 
     /** The chat controls have no connection to manualDraft, API selection or TranslationHistory. */
@@ -775,8 +794,10 @@ public final class MainActivity extends AppCompatActivity {
         private TextView answer;
         private TranslationActivityIndicator dots;
         private int controlState = -1;
+        private String detachedPreview = "";
 
         void mount(LocalModels.Entry selected) {
+            boolean reuse = session != null && model != null && selected != null && model.id.equals(selected.id);
             chatStream = column();
             page.addView(chatStream, new LinearLayout.LayoutParams(-1, -2));
             intro.setGravity(Gravity.CENTER);
@@ -818,20 +839,40 @@ public final class MainActivity extends AppCompatActivity {
             scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
                 if (chatPage == this && b - t < ob - ot && input.hasFocus()) scrollToChatEnd();
             });
-            reset(selected);
+            if (!reuse) reset(selected);
+            else {
+                chooser.setText(getString(R.string.chat_model_name, model.label));
+                chooser.setContentDescription("本地模型 " + model.label + "，选择聊天模型");
+                restoreTurns();
+            }
             updatePagePadding();
             body.requestFocus();
         }
 
+        private void restoreTurns() {
+            chatStream.removeAllViews();
+            for (LocalChatSession.Turn turn : session.historySnapshot()) addConversationRow(turn.question, turn.answer, 0);
+            if (session.busy()) {
+                addConversationRow("正在生成…", detachedPreview, 0);
+                answer = (TextView) chatStream.getChildAt(chatStream.getChildCount() - 1);
+                if (detachedPreview.isEmpty()) {
+                    dots = new TranslationActivityIndicator(MainActivity.this, green);
+                    chatStream.addView(dots, new LinearLayout.LayoutParams(dp(56), dp(48)));
+                }
+            }
+            intro.setVisibility(session.hasTurns() || session.busy() ? View.GONE : View.VISIBLE);
+        }
+
         private void reset(LocalModels.Entry next) {
             if (chatPage != this) return;
-            if (session != null) session.close();
+            if (session != null) { Diagnostics.record(MainActivity.this,"CANCEL_REQUESTED",-1,"model_switch"); session.close(); }
             model = next;
             session = next == null ? null : new LocalChatSession(new LocalChatModel(MainActivity.this, next.file, next.label),
                     LocalInference.WORKER, ui::post, this);
             chatStream.removeAllViews();
             answer = null;
             dots = null;
+            detachedPreview = "";
             intro.setVisibility(View.VISIBLE);
             info.setVisibility(View.GONE);
             input.setText("");
@@ -900,6 +941,7 @@ public final class MainActivity extends AppCompatActivity {
                 return;
             }
             if (session.busy()) {
+                Diagnostics.record(MainActivity.this,"CANCEL_REQUESTED",-1,"user_stop");
                 session.stop();
                 return;
             }
@@ -930,6 +972,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @Override public void preview(String value) {
+            detachedPreview = value;
             if (chatPage != this || answer == null) return;
             boolean first = dots != null;
             boolean follow = page.getHeight() - scroll.getHeight() - scroll.getScrollY() <= dp(56);
@@ -948,6 +991,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @Override public void success(String value) {
+            detachedPreview = "";
             LocalModels.setState(MainActivity.this, model, "检测通过");
             preview(value);
             answer = null;
@@ -956,6 +1000,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @Override public void failure(String question, String reason) {
+            detachedPreview = "";
             LocalModels.setState(MainActivity.this, model, reason.contains("超时") ? "推理超时" : "检测失败");
             removeDots();
             chatStream.removeViews(chatStream.getChildCount() - 2, 2);
@@ -1499,8 +1544,22 @@ public final class MainActivity extends AppCompatActivity {
         c.addView(text(entry.label,18,ink,true));
         LocalModelProfile profile=LocalModelProfile.fromLabel(entry.label);
         c.addView(text("状态："+LocalModels.state(this,entry)+"\n文件大小："+(entry.file.length()/1048576)+" MB\n模型指纹："+LocalModels.fingerprint(entry)
-                +"\n模型族："+profile.family+" · 非思考控制："+(profile.noThinkSupported?"已按原生 /no_think 规则启用":"当前未确认支持，未添加控制指令"),14,muted,false));
+                +"\n模型架构：不可用（MediaPipe 0.10.27 Java API 未暴露可靠元数据；文件名仅作提示）"
+                +"\n非思考控制："+(profile.noThinkSupported?"已按模型原生能力启用":"当前后端未暴露可靠切换接口，未伪造关闭状态"),14,muted,false));
         gap(c,12);
+        TextView live=text("运行状态读取中…",14,ink,false);c.addView(live);
+        Runnable refreshReport=new Runnable(){public void run(){
+            if(currentPage!=DIAGNOSTICS||isDestroyed())return;
+            LocalModelRuntime.Report r=LocalModelRuntime.forFile(entry.file);
+            String first=r.firstTokenMs<0?"不可用":r.firstTokenMs+" ms";
+            String total=r.totalMs<0?"进行中":r.totalMs+" ms";
+            String memory=(Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1048576+" MB";
+            live.setText("推理状态："+r.state+"\n首 Token 延迟："+first+"\n生成 Token：不可用（后端未提供可靠 Token 数）"
+                    +"\n生成速度：不可用（后端未提供可靠 Token 数）\n总耗时："+total
+                    +"\n思考模式："+(profile.noThinkSupported?"默认关闭（按模型原生控制）":"未确认支持")
+                    +"\n结束原因："+(r.endReason.isEmpty()?"进行中":r.endReason)+"\n进程内存："+memory+" MB\n设备热状态：不可用");
+            ui.postDelayed(this,500);
+        }};ui.post(refreshReport);
         Button run=button("重新运行独立诊断",true);c.addView(run);
         TextView result=text("诊断不会计入 MuYi Bench。",14,muted,false);c.addView(result);
         run.setOnClickListener(v->{
@@ -2581,9 +2640,9 @@ public final class MainActivity extends AppCompatActivity {
         return field;
     }
     private void navigateBack(){
-        if(currentPage==LOCAL_CHAT||currentPage==DIAGNOSTICS){showHome();return;}
+        if(currentPage==LOCAL_CHAT){showHome();return;}
         if(currentPage>SETTINGS&&currentPage!=WELCOME){
-            int destination=backPages.isEmpty()?(currentPage==API_EDIT?API_LIST:detailReturnPage):backPages.removeLast();
+            int destination=backPages.isEmpty()?(currentPage==API_EDIT?API_LIST:currentPage==DIAGNOSTICS?HOME:detailReturnPage):backPages.removeLast();
             poppingPage=true;try{showPage(destination);}finally{poppingPage=false;}return;
         }
         if(currentPage!=HOME)showHome();
@@ -2793,11 +2852,16 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override protected void onPause() { if(tts!=null)tts.stop();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
     @Override protected void onStop() {
-        if(chatPage!=null && chatPage.session!=null)chatPage.session.suspend();
+        // Settings/report transitions must not cancel an active local inference.
         if (benchPanel != null) benchPanel.detach();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if (chatPage != null && chatPage.session != null) {
+            Diagnostics.record(this,"CANCEL_REQUESTED",-1,"activity_destroy");
+            chatPage.session.close();
+            chatPage = null;
+        }
         if (benchPanel != null) benchPanel.detach();
         if(tts!=null){tts.close();tts=null;}
         if(pageTransition!=null)pageTransition.finish();

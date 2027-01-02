@@ -107,11 +107,13 @@ public class LocalChatSessionSmoke {
         for (int i = 0; i < 12; i++) turns.add(new LocalChatSession.Turn("问题" + i, "答复" + i));
         String full = LocalChatSession.prompt(turns, "继续🌟", 4096, String::length);
         check(!full.contains("问题3") && full.contains("问题4") && full.contains("答复11"));
-        check(full.indexOf("问题4") < full.indexOf("问题11") && full.endsWith("用户：继续🌟\n助手："));
+        check(full.indexOf("问题4") < full.indexOf("问题11") && full.endsWith("当前用户问题：\n继续🌟\n请直接给出最终回答：\n"));
         String last = LocalChatSession.prompt(turns.subList(11,12), "继续🌟", 4096, String::length);
         check(last.equals(LocalChatSession.prompt(turns, "继续🌟", last.length(), String::length)));
         String only = LocalChatSession.prompt(List.of(), "继续🌟", 4096, String::length);
         check(only.equals(LocalChatSession.prompt(turns, "继续🌟", only.length(), String::length)));
+        check(ModelText.visibleAnswer("<think>内部推理</think>最终答案").equals("最终答案"));
+        check(ModelText.visibleAnswer("<think>仍在思考").isEmpty());
         try {
             LocalChatSession.prompt(turns, "继续🌟", only.length()-1, String::length);
             throw new AssertionError("overlong input silently truncated");

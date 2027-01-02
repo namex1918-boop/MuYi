@@ -6,6 +6,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
+import java.util.Collections;
 
 /**
  * One ephemeral conversation. Only the UI thread changes turns or the current request.
@@ -15,8 +16,9 @@ final class LocalChatSession implements AutoCloseable {
     static final int DISPLAY_TURNS = 30;
     private static final int CONTEXT_TURNS = 8;
     private static final String INSTRUCTION =
-            "你是幕译的本地对话助手。结合最近的对话，直接回答用户最后一条消息。"
-            + "默认使用用户的语言，回答简明自然。只输出本次回复，不要替用户继续发言。\n";
+            "你是 MuYi 的本地 AI 助手。请准确、自然地回答用户的问题。"
+            + "默认使用简体中文，除非用户要求其他语言。回答应清晰、简洁，并结合当前对话上下文。"
+            + "对于无法确定的信息，应明确说明，不要编造。不要输出思考过程、特殊标记或角色标签。\n";
 
     static final class Turn {
         final String question, answer;
@@ -31,11 +33,11 @@ final class LocalChatSession implements AutoCloseable {
     /** Keep the newest contiguous complete turns. Never cut a question or a Unicode character. */
     static String prompt(List<Turn> history, String question, int budget,
                          ToIntFunction<String> tokens) throws TooLong {
-        String suffix = "用户：" + question + "\n助手：";
+        String suffix = "当前用户问题：\n" + question + "\n请直接给出最终回答：\n";
         if (ModelText.tokenCount(tokens.applyAsInt(INSTRUCTION + suffix)) > budget) throw new TooLong();
         for (int i = history.size() - 1; i >= Math.max(0, history.size() - CONTEXT_TURNS); i--) {
             Turn turn = history.get(i);
-            String more = "用户：" + turn.question + "\n助手：" + turn.answer + "\n" + suffix;
+            String more = "此前用户问题：\n" + turn.question + "\n此前助手回答：\n" + turn.answer + "\n\n" + suffix;
             if (ModelText.tokenCount(tokens.applyAsInt(INSTRUCTION + more)) > budget) break;
             suffix = more;
         }
@@ -75,6 +77,12 @@ final class LocalChatSession implements AutoCloseable {
 
     boolean busy() { return active != null; }
     boolean hasTurns() { return !turns.isEmpty(); }
+    List<Turn> historySnapshot() { return Collections.unmodifiableList(new ArrayList<>(turns)); }
+    void restoreHistory(List<Turn> saved) {
+        if (active != null || listener == null) return;
+        turns.clear();
+        if (saved != null) turns.addAll(saved.subList(Math.max(0, saved.size() - DISPLAY_TURNS), saved.size()));
+    }
 
     boolean send(String text) {
         String question = text.trim();
@@ -92,7 +100,8 @@ final class LocalChatSession implements AutoCloseable {
             String answer = generator.generate(history, request.question, () -> request.cancelled,
                     partial -> {
                         if (!request.cancelled) main.execute(() -> {
-                            if (active == request && !ModelText.malformed(partial)) listener.preview(partial);
+                            String visible = ModelText.visibleAnswer(partial);
+                            if (active == request && !ModelText.malformed(visible) && !visible.isEmpty()) listener.preview(visible);
                         });
                     });
             if (request.cancelled) return;
@@ -100,7 +109,7 @@ final class LocalChatSession implements AutoCloseable {
                 fail(request, "本地模型返回了乱码，请缩短消息或切换模型。");
                 return;
             }
-            String clean = answer.trim();
+            String clean = ModelText.visibleAnswer(answer);
             if (clean.isEmpty()) {
                 fail(request, "模型没有返回内容，请换个问法或切换模型。");
                 return;

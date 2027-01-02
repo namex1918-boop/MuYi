@@ -17,8 +17,9 @@ assert "new LocalChatSession(" in chat
 assert "setModelPath(file.getAbsolutePath())" in engine and "session.generateResponseAsync(" in engine
 assert "session::sizeInTokens" in engine and "session.cancelGenerateResponseAsync()" in engine
 assert "session.stop()" in chat and "session.close()" in chat
-assert "chatPage.session.suspend()" in activity and "chatPage.session.close()" in activity
-assert "currentPage==LOCAL_CHAT?HOME:currentPage" in activity
+assert "chatPage.session.close()" in activity and "onStop()" in activity
+assert "currentPage==LOCAL_CHAT?HOME:currentPage" not in activity
+assert "preserveChat" in activity and "showLocalChatPage()" in activity
 assert "input.setSaveEnabled(false)" in activity and "IME_FLAG_NO_PERSONALIZED_LEARNING" in chat
 for unexpected in ["ApiKeys.", "AiTranslator.", "new AiTranslator(", "translateManual(",
                    "history.append(", "saveHistory(", "manualDraft=", "prefs.edit(",

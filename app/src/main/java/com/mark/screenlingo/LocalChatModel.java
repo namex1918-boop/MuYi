@@ -21,6 +21,7 @@ final class LocalChatModel implements LocalChatSession.Generator {
     private final Context app;
     private final File file;
     private final LocalModelProfile profile;
+    private final LocalModelRuntime.Report runtime;
     private LlmInference model;
 
     LocalChatModel(Context context, File file) {
@@ -31,6 +32,7 @@ final class LocalChatModel implements LocalChatSession.Generator {
         this.app = context.getApplicationContext();
         this.file = file;
         this.profile = LocalModelProfile.fromLabel(label);
+        this.runtime = LocalModelRuntime.forFile(file);
     }
 
     @Override public String generate(List<LocalChatSession.Turn> history, String question,
@@ -42,6 +44,8 @@ final class LocalChatModel implements LocalChatSession.Generator {
         }
         if (cancelled.getAsBoolean()) return "";
         final String taskId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        final long inferenceStart = android.os.SystemClock.elapsedRealtime();
+        runtime.state = "等待首 Token"; runtime.endReason = ""; runtime.error = ""; runtime.startedAt = inferenceStart;
         Diagnostics.record(app, "INFERENCE_START", -1, taskId);
         // Reset KV state each turn so a cancelled answer can never contaminate a retry.
         try (LlmInferenceSession session = LlmInferenceSession.createFromOptions(model,
@@ -57,7 +61,7 @@ final class LocalChatModel implements LocalChatSession.Generator {
             boolean[] firstOutput = {false};
             Future<String> result = session.generateResponseAsync((piece, done) -> {
                 if (done || cancelled.getAsBoolean() || piece.isEmpty()) return;
-                if (!firstOutput[0]) { firstOutput[0] = true; Diagnostics.record(app, "INFERENCE_FIRST_OUTPUT", -1, taskId); }
+                if (!firstOutput[0]) { firstOutput[0] = true; long first = android.os.SystemClock.elapsedRealtime() - inferenceStart; runtime.firstTokenMs = first; runtime.state = "生成中"; Diagnostics.record(app, "INFERENCE_FIRST_OUTPUT", first, taskId); }
                 output.append(piece);
                 long now = android.os.SystemClock.uptimeMillis();
                 if (now - updatedAt[0] >= 80) {
@@ -69,11 +73,19 @@ final class LocalChatModel implements LocalChatSession.Generator {
             boolean cancelling = false;
             while (true) {
                 try {
-                    return result.get(100, TimeUnit.MILLISECONDS);
+                    String completed = result.get(100, TimeUnit.MILLISECONDS);
+                    runtime.totalMs = android.os.SystemClock.elapsedRealtime() - inferenceStart;
+                    if (cancelled.getAsBoolean()) {
+                        runtime.state = "已取消"; runtime.endReason = "取消完成";
+                    } else {
+                        runtime.state = "完成"; runtime.endReason = "正常结束";
+                    }
+                    return completed;
                 } catch (TimeoutException waiting) {
                     if (!cancelling && cancelled.getAsBoolean() && !result.isDone()) {
                         cancelling = true;
                         Diagnostics.record(app, "CANCEL_REQUESTED", -1, taskId);
+                        runtime.state = "正在停止"; runtime.endReason = "用户或页面请求取消";
                         try {
                             session.cancelGenerateResponseAsync();
                         } catch (RuntimeException ignored) {
