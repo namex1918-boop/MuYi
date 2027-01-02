@@ -26,8 +26,8 @@ final class LocalModels {
         File[] files=directory(c).listFiles();
         if(files!=null) for(File f:files) {
             String name=f.getName();
-            if(name.matches("[a-f0-9-]{36}\\.task") && f.isFile() && f.length()>1024*1024) {
-                String id=name.substring(0,name.length()-5);
+            if(name.matches("[a-f0-9-]{36}\\.(task|litertlm)") && f.isFile() && f.length()>1024*1024) {
+                String id=name.substring(0,name.lastIndexOf('.'));
                 out.add(new Entry(id,prefs(c).getString("model_name_"+id,name),f));
             }
         }
