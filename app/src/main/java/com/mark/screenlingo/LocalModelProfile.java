@@ -10,13 +10,15 @@ final class LocalModelProfile {
 
     static LocalModelProfile fromLabel(String label) {
         String value = label == null ? "" : label.toLowerCase(Locale.ROOT);
-        // Qwen3 documents /no_think in its native chat template. Do not apply it to other families.
-        if (value.contains("qwen3")) return new LocalModelProfile("Qwen3", true);
+        // MediaPipe 0.10.27 exposes no enable_thinking/extra-context option. Qwen3's
+        // canonical template uses enable_thinking=false, not a user-visible /no_think command;
+        // therefore this runtime must not pretend that thinking can be disabled.
+        if (value.contains("qwen3")) return new LocalModelProfile("Qwen3", false);
         if (value.contains("gemma")) return new LocalModelProfile("Gemma", false);
         return new LocalModelProfile("未知模型", false);
     }
 
     String userPrompt(String prompt) {
-        return noThinkSupported ? prompt + "\n/no_think" : prompt;
+        return prompt;
     }
 }
