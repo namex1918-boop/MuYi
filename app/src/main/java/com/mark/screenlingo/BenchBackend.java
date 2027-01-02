@@ -77,6 +77,7 @@ final class BenchBackend implements AutoCloseable {
     private final File file;
     private final boolean stable;
     private LlmInference model;
+    private LiteRtLmChatModel litert;
     private BenchCapacity capacity;
     private String capacityMode = "模板开销保守估算 +64 Tokens，含 16 Tokens 安全余量";
 
@@ -87,9 +88,15 @@ final class BenchBackend implements AutoCloseable {
     }
 
     void load() throws Exception {
-        if (model != null) return;
+        if (model != null || litert != null) return;
         if (!file.isFile() || file.length() <= 1024 * 1024) {
             throw new IOException("本地 .task 模型文件不可用。");
+        }
+        if (LocalModelFormat.isLiteRt(file)) {
+            if (!LiteRtLmChatModel.available()) throw new IOException("未启用 LiteRT-LM 运行库，无法加载 .litertlm 模型。");
+            litert = new LiteRtLmChatModel(app, file, file.getName());
+            capacityMode = "LiteRT-LM 使用模型元数据聊天模板；容量以保守估算保护";
+            return;
         }
         try { capacity = BenchCapacity.read(file); }
         catch (IOException | RuntimeException ignored) { capacity = null; }
@@ -100,6 +107,7 @@ final class BenchBackend implements AutoCloseable {
     }
 
     int check(String prompt) throws Exception {
+        if (litert != null) return Math.min(BenchCapacity.INPUT_LIMIT, Math.max(1, prompt.length() / 2));
         try (LlmInferenceSession session = newSession(0)) {
             return checkedInput(session, prompt);
         }
@@ -112,6 +120,12 @@ final class BenchBackend implements AutoCloseable {
     }
 
     Output generate(String prompt, int round, BooleanSupplier cancel, Runnable onTimeout) throws Exception {
+        if (litert != null) {
+            long start = SystemClock.elapsedRealtime();
+            String raw = litert.generate(Collections.emptyList(), prompt, cancel, s -> {});
+            long elapsed = SystemClock.elapsedRealtime() - start;
+            return new Output(raw, elapsed, raw.isEmpty() ? -1 : elapsed, -1, "", Collections.emptyList());
+        }
         checkCancellation(cancel);
         try (LlmInferenceSession session = newSession(round)) {
             checkedInput(session, prompt);
@@ -239,7 +253,8 @@ final class BenchBackend implements AutoCloseable {
     }
 
     String configDescription(boolean stable, int round) {
-        return config(stable, round) + " · " + capacityMode;
+        String backend = LocalModelFormat.isLiteRt(file) ? "LiteRT-LM 0.21" : "MediaPipe 0.10.27";
+        return config(stable, round).replace("MediaPipe 0.10.27", backend) + " · " + capacityMode;
     }
 
     private static void checkCancellation(BooleanSupplier cancel) {
@@ -251,6 +266,7 @@ final class BenchBackend implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (litert != null) { litert.release(); litert = null; }
         LlmInference used = model;
         model = null;
         capacity = null;

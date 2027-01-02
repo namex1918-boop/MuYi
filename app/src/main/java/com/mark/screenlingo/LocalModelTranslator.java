@@ -43,6 +43,13 @@ final class LocalModelTranslator {
                 if (!modelFile.isFile() || modelFile.length() <= 1024 * 1024) {
                     throw new LocalTranslation.Problem("请先导入本地模型。");
                 }
+                if (LocalModelFormat.isLiteRt(modelFile)) {
+                    String prompt = LocalTranslation.prompt(source, language, target.english);
+                    String reply = LiteRtLmChatModel.translate(modelFile, prompt);
+                    if (reply == null || reply.trim().isEmpty()) throw new LocalTranslation.Problem("LiteRT-LM 没有返回译文。");
+                    main.post(() -> { if (!closed) cb.success(target.convert(reply)); });
+                    return;
+                }
                 if (model == null) {
                     model = LlmInference.createFromOptions(context, LlmInference.LlmInferenceOptions.builder()
                             .setModelPath(modelFile.getAbsolutePath())

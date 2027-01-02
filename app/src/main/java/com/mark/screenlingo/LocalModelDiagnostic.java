@@ -29,7 +29,10 @@ final class LocalModelDiagnostic {
         final String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         final long started = SystemClock.elapsedRealtime();
         final int contextTokens = 1024;
-        final String backend = "MediaPipe LlmInference（实际设备后端由 MediaPipe 选择；未公开时标记未知）";
+        final boolean litert = LocalModelFormat.isLiteRt(entry == null ? null : entry.file);
+        final String backend = litert
+                ? "LiteRT-LM 0.21（CPU/GPU 后端由运行时选择；未公开时标记未知）"
+                : "MediaPipe LlmInference（实际设备后端由 MediaPipe 选择；未公开时标记未知）";
         if (entry == null || !entry.file.isFile()) {
             Diagnostics.record(context, "MODEL_LOAD_FAILED", -1, id);
             return new Result(id, entry == null ? "（未选择模型）" : entry.label, backend,
@@ -39,7 +42,9 @@ final class LocalModelDiagnostic {
         final long bytes = entry.file.length();
         Diagnostics.record(context, "MODEL_CHECK_START", -1, id);
         Diagnostics.record(context, "MODEL_LOAD_START", -1, id);
-        final LocalChatModel probe = new LocalChatModel(context, entry.file, entry.label);
+        final LocalChatSession.Generator probe = litert
+                ? new LiteRtLmChatModel(context, entry.file, entry.label)
+                : new LocalChatModel(context, entry.file, entry.label);
         final boolean[] cancelled = {false};
         final long loadStart = SystemClock.elapsedRealtime();
         FutureTask<String> task = new FutureTask<>(() -> {

@@ -867,7 +867,11 @@ public final class MainActivity extends AppCompatActivity {
             if (chatPage != this) return;
             if (session != null) { Diagnostics.record(MainActivity.this,"CANCEL_REQUESTED",-1,"model_switch"); session.close(); }
             model = next;
-            session = next == null ? null : new LocalChatSession(new LocalChatModel(MainActivity.this, next.file, next.label),
+            LocalChatSession.Generator generator = next == null ? null
+                    : LocalModelFormat.isLiteRt(next.file)
+                    ? new LiteRtLmChatModel(MainActivity.this, next.file, next.label)
+                    : new LocalChatModel(MainActivity.this, next.file, next.label);
+            session = next == null ? null : new LocalChatSession(generator,
                     LocalInference.WORKER, ui::post, this);
             chatStream.removeAllViews();
             answer = null;
@@ -2138,7 +2142,9 @@ public final class MainActivity extends AppCompatActivity {
             LocalModels.Entry entry=LocalModels.selected(this);if(entry==null||locked()||LocalInference.busy())return;
             testingLocal=true;dialogTest.setEnabled(false);localResult.setText("正在进行本机模型兼容性检测…");
             LocalModels.markChat(this,entry,false);LocalInference.WORKER.execute(()->{
-                LocalChatModel probe=new LocalChatModel(getApplicationContext(),entry.file);boolean success=false;
+                LocalChatSession.Generator probe=LocalModelFormat.isLiteRt(entry.file)
+                        ? new LiteRtLmChatModel(getApplicationContext(),entry.file,entry.label)
+                        : new LocalChatModel(getApplicationContext(),entry.file);boolean success=false;
                 try{long t=android.os.SystemClock.elapsedRealtime();LocalModels.setState(this,entry,"检测中");String answer=probe.generate(java.util.Collections.emptyList(),"1+1等于多少？只输出答案。",()->false,value->{});success=answer!=null&&!answer.trim().isEmpty();Diagnostics.record(this,success?"MODEL_CHECK_PASSED":"MODEL_CHECK_FAILED",android.os.SystemClock.elapsedRealtime()-t);}
                 catch(Exception|LinkageError|OutOfMemoryError ex){Diagnostics.record(this,"CHAT_TEST_FAILED");}finally{probe.release();}
                 final boolean passed=success;LocalModels.markChat(this,entry,passed);LocalModels.setState(this,entry,passed?"检测通过":"检测失败");ui.post(()->{testingLocal=false;if(!isDestroyed()){dialogTest.setEnabled(true);localResult.setText(passed?"模型检测通过（回答错误不等于无法运行）":"模型未通过兼容性检测");}});
@@ -2768,10 +2774,12 @@ public final class MainActivity extends AppCompatActivity {
         if(request==IMPORT_MODEL&&result==RESULT_OK&&data!=null&&data.getData()!=null){
             if(locked())return;importing=true;Uri uri=data.getData();
             String label=displayName(uri);
-            if(!label.toLowerCase(java.util.Locale.ROOT).endsWith(".task")){importing=false;Toast.makeText(this,"请选择 .task 模型文件",Toast.LENGTH_LONG).show();return;}
+            String lowerLabel = label.toLowerCase(java.util.Locale.ROOT);
+            if(!lowerLabel.endsWith(".task")&&!lowerLabel.endsWith(".litertlm")){importing=false;Toast.makeText(this,"请选择 .task 或 .litertlm 模型文件",Toast.LENGTH_LONG).show();return;}
             Toast.makeText(this,"正在导入模型，请稍候",Toast.LENGTH_LONG).show();
             String id=java.util.UUID.randomUUID().toString();
-            new Thread(()->{File dir=LocalModels.directory(this);dir.mkdirs();File dest=new File(dir,id+".task"),tmp=new File(dir,id+".partial");
+            String extension = LocalModelFormat.extension(label);
+            new Thread(()->{File dir=LocalModels.directory(this);dir.mkdirs();File dest=new File(dir,id+extension),tmp=new File(dir,id+".partial");
                 try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){
                     if(in==null)throw new IOException("无法读取");byte[] b=new byte[65536];long count=0;int n;
                     while((n=in.read(b))!=-1){count+=n;if(count>6L*1024*1024*1024)throw new IOException("模型超过 6 GB");out.write(b,0,n);}
