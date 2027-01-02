@@ -75,6 +75,7 @@ final class BenchBackend implements AutoCloseable {
     private final boolean stable;
     private LlmInference model;
     private BenchCapacity capacity;
+    private String capacityMode = "模板开销保守估算 +64 Tokens，含 16 Tokens 安全余量";
 
     BenchBackend(Context context, File file, boolean stable) {
         this.app = context.getApplicationContext();
@@ -87,14 +88,12 @@ final class BenchBackend implements AutoCloseable {
         if (!file.isFile() || file.length() <= 1024 * 1024) {
             throw new IOException("本地 .task 模型文件不可用。");
         }
-        try {
-            capacity = BenchCapacity.read(file);
-        } catch (IOException | RuntimeException ignored) {
-            throw new CapacityException(-1);
-        }
+        try { capacity = BenchCapacity.read(file); }
+        catch (IOException | RuntimeException ignored) { capacity = null; }
         model = LlmInference.createFromOptions(app, LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(file.getAbsolutePath()).setMaxTokens(CONTEXT_TOKENS)
                 .setMaxTopK(40).build());
+        if (capacity != null) capacityMode = "已解析 .task 模板，使用原生分词器的完整包装计数";
     }
 
     int check(String prompt) throws Exception {
@@ -201,7 +200,9 @@ final class BenchBackend implements AutoCloseable {
     private int checkedInput(LlmInferenceSession session, String prompt) throws CapacityException {
         final int count;
         try {
-            count = capacity.inputUpperEstimate(prompt, session::sizeInTokens);
+            count = capacity == null
+                    ? BenchCapacity.conservativeInputUpperEstimate(prompt, session::sizeInTokens)
+                    : capacity.inputUpperEstimate(prompt, session::sizeInTokens);
         } catch (IOException | RuntimeException ignored) {
             throw new CapacityException(-1);
         }
@@ -224,6 +225,10 @@ final class BenchBackend implements AutoCloseable {
         return (stable ? "TopK 40 · TopP 0.9 · 温度 0.7 · 种子 " + (42 + round)
                 : "TopK 1 · TopP 1.0 · 温度 0 · 种子 42")
                 + " · MediaPipe 0.10.27（自动后端）· 总上下文 1024 · 输入上限 512 · 生成上限与结束原因不可直接获取";
+    }
+
+    String configDescription(boolean stable, int round) {
+        return config(stable, round) + " · " + capacityMode;
     }
 
     private static void checkCancellation(BooleanSupplier cancel) {
