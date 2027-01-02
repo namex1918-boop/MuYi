@@ -14,12 +14,17 @@ final class LocalModelTranslator {
     private final Context context;
     private final Handler main;
     private final File modelFile;
+    private final LocalModelProfile profile;
     private LlmInference model;
     private volatile boolean closed;
     LocalModelTranslator(Context context, Handler main) {
+        this(context, main, LocalModels.selected(context)==null ? "" : LocalModels.selected(context).label);
+    }
+    LocalModelTranslator(Context context, Handler main, String label) {
         this.context = context.getApplicationContext();
         this.main = main;
         this.modelFile = file(context);
+        this.profile = LocalModelProfile.fromLabel(label);
     }
 
     static File file(Context c) { LocalModels.Entry selected=LocalModels.selected(c); return selected==null?new File(c.getFilesDir(),"local-translator.task"):selected.file; }
@@ -79,7 +84,7 @@ final class LocalModelTranslator {
             if (inputTokens > LocalTranslation.PROMPT_TOKENS) {
                 throw new LocalTranslation.Problem("原文片段超出本地模型容量，请缩短原文或切换模型。");
             }
-            session.addQueryChunk(prompt);
+            session.addQueryChunk(profile.userPrompt(prompt));
             checkOpen();
             String reply = session.generateResponse();
             checkOpen();
