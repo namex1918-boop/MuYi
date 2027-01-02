@@ -23,7 +23,7 @@ Android 屏幕、系统语音和文本翻译工具。当前源码版本 **2.1.2*
 ## 实时翻译引擎
 
 - **Google ML Kit** 默认在本机翻译。首次使用需要先在欢迎引导或「设置 → 本地模型」下载所需语言包。首页和实时翻译均需提前安装，启动翻译时不会自动下载。Google SDK 不公开字节进度，因此下载中显示动画和已完成语言包数。
-- **本地模型** 在「设置 → 本地模型」导入兼容 MediaPipe 的 Android `.task` 文件，大小须超过 1 MiB 且不超过 6 GiB。可保存多个模型，建议先测试再切换。GGUF 和 safetensors 不能直接导入。大模型可能增加发热、耗电和内存占用。
+- **本地模型** 在「设置 → 本地模型」导入兼容 MediaPipe 的 Android `.task` 或 Google LiteRT-LM `.litertlm` 文件，大小须超过 1 MiB 且不超过 6 GiB。`.task` 使用 MediaPipe Tasks GenAI 0.10.27；`.litertlm` 使用 LiteRT-LM Android 0.21.0 官方 Conversation API。可保存多个模型，建议先测试再切换。GGUF 和 safetensors 不能直接导入。大模型可能增加发热、耗电和内存占用。
 - **第三方 API** 在「设置 → 第三方 API」配置 HTTPS 接口、模型及密钥。支持自定义兼容接口及 OpenAI、DeepSeek、Gemini、通义千问和硅基流动预设。测试会发送固定英文短句，可能产生费用。启用后仅向选定服务商发送待译文字或转写，服务商的推理行为取决于模型。
 
 [ModelScope 示例](https://www.modelscope.cn/models/litert-community/Gemma3-1B-IT) · [Hugging Face 示例](https://huggingface.co/litert-community/Gemma3-1B-IT) · [Vosk 模型](https://alphacephei.com/vosk/models)
@@ -32,7 +32,7 @@ Android 屏幕、系统语音和文本翻译工具。当前源码版本 **2.1.2*
 
 ## 模型能力评测
 
-在「设置 → 本地模型 → 模型能力评测」选择已导入的 `.task` 模型。标准评测离线执行三道中文阅读题和英、德、日各一道简中翻译题；可选的稳定性测试使用不同采样配置顺序执行三轮。结果保存在设备上的评测历史，可展开复核评分要点或比较历史结果。成绩只反映这套题的表现。
+在「设置 → 本地模型 → 模型能力评测」选择已导入的 `.task` 或 `.litertlm` 模型。标准评测离线执行三道中文阅读题和英、德、日各一道简中翻译题；可选的稳定性测试使用不同采样配置顺序执行三轮。结果保存在设备上的评测历史，可展开复核评分要点或比较历史结果。成绩只反映这套题的表现。
 
 标准上下文为 1024 Tokens。六道题均须通过完整输入预检，包含已识别的聊天模板及特殊 Token 开销，并至少保留 512 Tokens 的生成空间。模板无法核算或任一题超出输入预算时，界面会说明原因。MediaPipe 的文本流只用于显示可观测的首段时间和字符生成速度；当前接口不提供逐 Token 统计或可靠的截断原因。
 
@@ -77,6 +77,9 @@ for check in tests/check_*.py; do python3 "$check" || exit; done
 源码测试使用 JDK 和 Python 3。用真实模型及 Android 设备验收的步骤见 `RELEASE-CHECKLIST.md`。新增模型研究见 `MODEL-RESEARCH.md`，其中未集成方案不属于正式支持功能。
 
 ## 更新日志
+
+### 未发布 · LiteRT-LM 后端修复
+接入 Google LiteRT-LM Android 0.21.0 正式依赖，`.litertlm` 模型现在由 LiteRT-LM Conversation API 负责加载、检测、翻译和 MuYi Bench 推理，不再仅按文件后缀放行。诊断与评测技术详情显示实际 SDK、后端路由和初始化错误；MediaPipe `.task` 路径保持不变。Gemma 4 E4B-it 的完整推理仍需在目标 Android 真机验证。
 
 ### 2.1.2 · 翻译稳定性与离线语音识别
 修复纯语音模式误启动屏幕识别的问题。保留 Vosk，并加入按需下载的 SenseVoice 离线语音识别，支持日语和英语。统一设置页的玻璃滑块，译文下方增加非中文原文朗读、原位重试和复制。按模型的 token 预算拆分本地翻译长句，改善译文截断与乱码；第三方翻译明确区分翻译任务和待译文字，识别常见原文回显并提示失败。

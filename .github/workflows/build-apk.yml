@@ -35,7 +35,7 @@ jobs:
       - name: Build unsigned ARM64 APK, run Lint and JVM tests
         run: |
           bash ./gradlew --no-daemon -I tests/jvm-regression.init.gradle \
-            :app:assembleRelease :app:lintRelease :app:jvmRegression -Parm64Only -PunsignedRelease
+            :app:assembleRelease :app:lintRelease :app:jvmRegression -Parm64Only -PunsignedRelease -PenableLitertLm
       - name: Run source regression checks
         run: |
           set -eu

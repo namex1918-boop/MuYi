@@ -1547,8 +1547,10 @@ public final class MainActivity extends AppCompatActivity {
         }
         c.addView(text(entry.label,18,ink,true));
         LocalModelProfile profile=LocalModelProfile.fromLabel(entry.label);
+        String backend = LocalModelFormat.isLiteRt(entry.file) ? LiteRtLmChatModel.backendDescription()
+                : "MediaPipe Tasks GenAI 0.10.27（实际 CPU/GPU 后端由 MediaPipe 选择）";
         c.addView(text("状态："+LocalModels.state(this,entry)+"\n文件大小："+(entry.file.length()/1048576)+" MB\n模型指纹："+LocalModels.fingerprint(entry)
-                +"\n模型架构：不可用（MediaPipe 0.10.27 Java API 未暴露可靠元数据；文件名仅作提示）"
+                +"\n推理 SDK："+backend+"\n模型架构元数据：运行时未公开时标记不可用"
                 +"\n非思考控制："+(profile.noThinkSupported?"已按模型原生能力启用":"当前后端未暴露可靠切换接口，未伪造关闭状态"),14,muted,false));
         gap(c,12);
         TextView live=text("运行状态读取中…",14,ink,false);c.addView(live);

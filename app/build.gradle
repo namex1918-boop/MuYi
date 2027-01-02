@@ -70,7 +70,7 @@ dependencies {
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.google.mediapipe:tasks-genai:0.10.27'
     // Opt-in official Google AI Edge runtime; model weights remain external files.
-    if (project.hasProperty('enableLitertLm')) implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
+    implementation 'com.google.ai.edge.litertlm:litertlm-android:0.21.0'
     implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     implementation 'com.google.mlkit:text-recognition:16.0.1'

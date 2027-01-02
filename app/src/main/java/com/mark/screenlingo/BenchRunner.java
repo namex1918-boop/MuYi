@@ -183,7 +183,9 @@ final class BenchRunner {
             Thread.currentThread().interrupt();
             run.status = "评测已中止";
         } catch (Exception | LinkageError error) {
-            run.status = run.loadMs >= 0 ? "本地推理失败" : "模型加载失败，请检查 .task 兼容性";
+            String detail = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+            if (detail.length() > 180) detail = detail.substring(0, 180);
+            run.status = (run.loadMs >= 0 ? "本地推理失败" : "模型加载失败") + " · " + detail;
         } finally {
             run.elapsedMs = SystemClock.elapsedRealtime() - started;
             try {

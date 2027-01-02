@@ -13,6 +13,7 @@ import java.util.function.Consumer;
  * The runtime itself applies the .litertlm model's native chat template and sampler metadata.
  */
 final class LiteRtLmChatModel implements LocalChatSession.Generator {
+    static final String SDK_VERSION = "LiteRT-LM Android 0.21.0";
     private final File file;
     private Object engine, conversation;
     private Method cancel, closeConversation, closeEngine;
@@ -42,12 +43,16 @@ final class LiteRtLmChatModel implements LocalChatSession.Generator {
     private void ensureLoaded() throws Exception {
         if (conversation != null) return;
         if (!file.isFile() || file.length() <= 1024 * 1024) throw new IllegalStateException(".litertlm 文件不可用");
-        Class<?> configClass = Class.forName("com.google.ai.edge.litertlm.EngineConfig");
-        Object config = configClass.getConstructor(String.class).newInstance(file.getAbsolutePath());
-        Class<?> engineClass = Class.forName("com.google.ai.edge.litertlm.Engine");
-        engine = engineClass.getConstructor(configClass).newInstance(config);
-        engineClass.getMethod("initialize").invoke(engine);
-        conversation = engineClass.getMethod("createConversation").invoke(engine);
+        try {
+            Class<?> configClass = Class.forName("com.google.ai.edge.litertlm.EngineConfig");
+            Object config = configClass.getConstructor(String.class).newInstance(file.getAbsolutePath());
+            Class<?> engineClass = Class.forName("com.google.ai.edge.litertlm.Engine");
+            engine = engineClass.getConstructor(configClass).newInstance(config);
+            engineClass.getMethod("initialize").invoke(engine);
+            conversation = engineClass.getMethod("createConversation").invoke(engine);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw unwrap(e);
+        }
         cancel = conversation.getClass().getMethod("cancel");
         closeConversation = conversation.getClass().getMethod("close");
         closeEngine = engineClass.getMethod("close");
@@ -68,6 +73,10 @@ final class LiteRtLmChatModel implements LocalChatSession.Generator {
     static boolean available() {
         try { Class.forName("com.google.ai.edge.litertlm.Engine"); return true; }
         catch (Throwable ignored) { return false; }
+    }
+    static String backendDescription() {
+        return available() ? SDK_VERSION + "（Conversation API，实际 CPU/GPU 后端由 SDK 选择）"
+                : SDK_VERSION + "（未加载，检查 APK 依赖）";
     }
 
     static String translate(File file, String prompt) throws Exception {
