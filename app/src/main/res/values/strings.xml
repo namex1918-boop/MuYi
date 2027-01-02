@@ -16,4 +16,6 @@
     <string name="expand_state">%1$s，展开</string>
     <string name="collapse_state">%1$s，折叠</string>
     <string name="chat_model_name">%1$s&#160;▾</string>
+    <string name="bench_preparing">%1$s · 正在准备离线评测…</string>
+    <string name="bench_model_status">%1$s · %2$s</string>
 </resources>
