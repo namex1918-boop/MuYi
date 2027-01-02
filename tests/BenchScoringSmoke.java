@@ -50,18 +50,20 @@ public final class BenchScoringSmoke {
         level(item(facts, "1. **日期：** ０６／１５。", "day"), 2, BenchScoring.CONFIRMED);
         level(item(facts, "日期：6月16日", "day"), 0, BenchScoring.CONFIRMED);
         level(item(facts, "日期：6月15日\n日期：6月16日", "day"), null, BenchScoring.REVIEW);
-        level(item(facts, "日期：不是6月15日", "day"), null, BenchScoring.REVIEW);
+        level(item(facts, "日期：不是6月15日", "day"), 0, BenchScoring.CONFIRMED);
+        level(item(facts, "接件上限：30把\n日期：12月15日", "day"), 0, BenchScoring.CONFIRMED);
         level(item(facts, "原定接件点：松叶图书点", "venue"), 1, BenchScoring.CONFIRMED);
         level(item(facts, "原定接件点：松叶图书点二楼", "venue"), 0, BenchScoring.CONFIRMED);
         level(item(facts, "开门：下午2点", "open"), 2, BenchScoring.CONFIRMED);
         level(item(facts, "停止接件：16点半", "cutoff"), 2, BenchScoring.CONFIRMED);
         level(item(facts, "停止接件：4:30", "cutoff"), null, BenchScoring.REVIEW);
         level(item(facts, "接件上限：30把或40把", "capacity"), null, BenchScoring.REVIEW);
+        level(item(facts, "实际修完数量：30把\n日期：6月15日", "capacity"), 0, BenchScoring.CONFIRMED);
 
         BenchQuestions.Question meaning = questions.get(1);
         level(item(meaning, "取号只表示进入等候名单。", "waitlist"), 2, BenchScoring.ESTIMATED);
         level(item(meaning, "取号不是只表示进入等候名单。", "waitlist"), null, BenchScoring.REVIEW);
-        level(item(meaning, "免费只限检测和常见调整人工。", "free"), null, BenchScoring.REVIEW);
+        level(item(meaning, "免费只限检测和常见调整人工。", "free"), 2, BenchScoring.ESTIMATED);
         BenchQuestions.Question logic = questions.get(2);
         level(item(logic, "14：20：一楼\n14:35:去二楼接件", "floor-before"), 2, BenchScoring.CONFIRMED);
         level(item(logic, "14:20：一楼\n14:35：二楼", "floor-after"), 2, BenchScoring.CONFIRMED);

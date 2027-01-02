@@ -246,6 +246,7 @@ final class BenchRunner {
                         trial.durationMs = output.durationMs;
                         trial.firstTextMs = output.firstTextMs;
                         trial.charsPerSecond = output.charsPerSecond;
+                        trial.anomaly = output.stopReason;
                         BenchScoring.Result evaluated = BenchScoring.analyze(question, trial.raw);
                         if (!evaluated.ambiguous && !evaluated.answer.isEmpty()) {
                             trial.firstAnswerMs = output.textAtOffsetMs(trial.raw.lastIndexOf(evaluated.answer));

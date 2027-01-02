@@ -18,7 +18,7 @@ import java.util.List;
 final class BenchHistory {
     static final int MAX_RUNS = 30;
     private static final int MAGIC = 0x4d594245; // MYBE
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int MAX_TRIALS = 18;
     private static final int MAX_MARKS = 8;
     private static final int MAX_MARK_STATUS = 64;
@@ -39,6 +39,7 @@ final class BenchHistory {
     static final class Trial {
         int round, index, inputTokens = -1;
         String raw = "", error = "";
+        String anomaly = "";
         long durationMs = -1, firstTextMs = -1, firstAnswerMs = -1;
         double charsPerSecond = -1;
         final List<Mark> marks = new ArrayList<>();
@@ -83,9 +84,11 @@ final class BenchHistory {
         if (!file.exists()) return runs;
         if (file.length() > MAX_FILE_BYTES) throw new IOException("Benchmark history is too large");
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
-            if (in.readInt() != MAGIC || in.readInt() != VERSION) throw new IOException("Unsupported benchmark history");
+            if (in.readInt() != MAGIC) throw new IOException("Unsupported benchmark history");
+            int version = in.readInt();
+            if (version < 1 || version > VERSION) throw new IOException("Unsupported benchmark history");
             int count = bounded(in.readInt(), MAX_RUNS);
-            for (int i = 0; i < count; i++) runs.add(readRun(in));
+            for (int i = 0; i < count; i++) runs.add(readRun(in, version));
             if (in.read() != -1) throw new IOException("Unexpected benchmark data");
         }
         return runs;
@@ -111,7 +114,7 @@ final class BenchHistory {
         for (Trial trial : run.trials) writeTrial(out, trial);
     }
 
-    private static Run readRun(DataInputStream in) throws IOException {
+    private static Run readRun(DataInputStream in, int version) throws IOException {
         Run run = new Run();
         run.id = readText(in, MAX_LABEL);
         run.modelId = readText(in, MAX_LABEL);
@@ -129,7 +132,7 @@ final class BenchHistory {
         run.thermalMs = in.readLong();
         run.maxThermal = in.readInt();
         int count = bounded(in.readInt(), MAX_TRIALS);
-        for (int i = 0; i < count; i++) run.trials.add(readTrial(in));
+        for (int i = 0; i < count; i++) run.trials.add(readTrial(in, version));
         return run;
     }
 
@@ -139,6 +142,7 @@ final class BenchHistory {
         out.writeInt(trial.inputTokens);
         writeText(out, trial.raw, MAX_RAW);
         writeText(out, trial.error, MAX_LABEL);
+        writeText(out, trial.anomaly, MAX_LABEL);
         out.writeLong(trial.durationMs);
         out.writeLong(trial.firstTextMs);
         out.writeLong(trial.firstAnswerMs);
@@ -152,13 +156,14 @@ final class BenchHistory {
         }
     }
 
-    private static Trial readTrial(DataInputStream in) throws IOException {
+    private static Trial readTrial(DataInputStream in, int version) throws IOException {
         Trial trial = new Trial();
         trial.round = in.readInt();
         trial.index = in.readInt();
         trial.inputTokens = in.readInt();
         trial.raw = readText(in, MAX_RAW);
         trial.error = readText(in, MAX_LABEL);
+        if (version >= 2) trial.anomaly = readText(in, MAX_LABEL);
         trial.durationMs = in.readLong();
         trial.firstTextMs = in.readLong();
         trial.firstAnswerMs = in.readLong();

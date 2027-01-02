@@ -2244,11 +2244,7 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout report = card();
             result.addView(report);
             report.addView(text(run.modelLabel + " · " + (run.stable ? "稳定性测试" : "标准评测"), 18, ink, true));
-            report.addView(text(date(run.dateMs) + " · " + run.status + "\n" + run.suite + " · 量化 " + run.quantization, 13, muted, false));
-            report.addView(text(run.config, 13, muted, false));
-            report.addView(text("总耗时 " + seconds(run.elapsedMs) + "（含加载、轮次间隔及温控等待）\n加载 "
-                    + seconds(run.loadMs) + " · 轮次间隔 " + seconds(run.gapMs) + " · 热暂停等待 "
-                    + seconds(run.thermalMs) + "\n最高热状态 " + heat(run.maxThermal), 13, muted, false));
+            report.addView(text(date(run.dateMs) + " · " + run.status, 13, muted, false));
             for (int round = 0; round < (run.stable ? 3 : 1); round++) {
                 gap(report, 8);
                 if (run.stable) report.addView(text("第 " + (round + 1) + " 轮", 15, ink, true));
@@ -2256,6 +2252,15 @@ public final class MainActivity extends AppCompatActivity {
                 report.addView(text(metrics(run, round), 13, muted, false));
                 for (BenchHistory.Trial trial : run.trials) if (trial.round == round) showTrial(report, run, trial);
             }
+            LinearLayout technical = column();
+            technical.setVisibility(View.GONE);
+            menuRow(report, "技术详情", "上下文、模板、后端与温控记录", () ->
+                    technical.setVisibility(technical.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            technical.addView(text(run.suite + " · 量化 " + run.quantization + "\n" + run.config, 13, muted, false));
+            technical.addView(text("总耗时 " + seconds(run.elapsedMs) + "（含加载、轮次间隔及温控等待）\n加载 "
+                    + seconds(run.loadMs) + " · 轮次间隔 " + seconds(run.gapMs) + " · 热暂停等待 "
+                    + seconds(run.thermalMs) + "\n最高热状态 " + heat(run.maxThermal), 13, muted, false));
+            report.addView(technical);
             if (run.stable) showRoundChanges(report, run);
             gap(report, 10);
             Button retry = button("重新测试", false);
@@ -2285,10 +2290,13 @@ public final class MainActivity extends AppCompatActivity {
             String key = run.id + "/" + trial.round + "/" + trial.index;
             BenchSummary.Score score = question == null ? null : BenchSummary.score(trial, question);
             String subtitle = !trial.error.isEmpty() ? trial.error : score == null ? "历史记录" : score.label();
+            if (!trial.anomaly.isEmpty()) subtitle += " · " + trial.anomaly;
             if (score != null && !score.failed) {
                 ProgressBar meter = bar(100, (int) Math.round(score.total()));
                 meter.setContentDescription(subtitle);
                 report.addView(meter, new LinearLayout.LayoutParams(-1, dp(6)));
+                report.addView(text("已得 " + BenchSummary.amount(score.total()) + " 分 · 待复核 "
+                        + score.pendingPoints + " 分 · 其余为明确扣分", 12, muted, false));
             }
             LinearLayout details = column();
             menuRow(report, question == null ? "题目 " + (trial.index + 1) : question.title, subtitle, () -> {
@@ -2317,6 +2325,14 @@ public final class MainActivity extends AppCompatActivity {
             raw.setVisibility(View.GONE);
             menuRow(details, "模型原始回答", "含模型生成的完整文本", () -> raw.setVisibility(raw.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
             details.addView(raw);
+            Button copyRaw = button("复制完整回答", false);
+            copyRaw.setOnClickListener(v -> {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null) clipboard.setPrimaryClip(android.content.ClipData.newPlainText("MuYi Bench 原始回答", trial.raw));
+                Toast.makeText(MainActivity.this, "已复制完整原始回答", Toast.LENGTH_SHORT).show();
+            });
+            details.addView(copyRaw);
+            if (!trial.anomaly.isEmpty()) details.addView(text("⚠ " + trial.anomaly + "：已保留完整输出，并使用已有内容评分。", 13, muted, false));
             if (output != null && !output.thought.isEmpty()) {
                 TextView thought = selectable(output.thought);
                 thought.setVisibility(View.GONE);

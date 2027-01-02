@@ -38,13 +38,16 @@ final class BenchBackend implements AutoCloseable {
         final long durationMs;
         final long firstTextMs;
         final double charsPerSecond;
+        final String stopReason;
         private final List<Chunk> chunks;
 
-        Output(String raw, long durationMs, long firstTextMs, double charsPerSecond, List<Chunk> chunks) {
+        Output(String raw, long durationMs, long firstTextMs, double charsPerSecond,
+               String stopReason, List<Chunk> chunks) {
             this.raw = raw;
             this.durationMs = durationMs;
             this.firstTextMs = firstTextMs;
             this.charsPerSecond = charsPerSecond;
+            this.stopReason = stopReason;
             this.chunks = chunks;
         }
 
@@ -120,7 +123,9 @@ final class BenchBackend implements AutoCloseable {
 
             List<Chunk> chunks = new ArrayList<>();
             StringBuilder streamed = new StringBuilder();
+            BenchRepeatDetector repeats = new BenchRepeatDetector();
             long[] firstTextMs = {-1};
+            boolean[] repeatStop = {false};
             Future<String> result = session.generateResponseAsync((piece, done) -> {
                 if (done || piece.isEmpty()) return;
                 long atMs = TimeUnit.NANOSECONDS.toMillis(SystemClock.elapsedRealtimeNanos() - start);
@@ -128,6 +133,11 @@ final class BenchBackend implements AutoCloseable {
                 boolean containsText = !piece.trim().isEmpty();
                 chunks.add(new Chunk(streamed.length(), atMs, containsText));
                 if (firstTextMs[0] < 0 && containsText) firstTextMs[0] = atMs;
+                if (!repeatStop[0] && repeats.append(piece)) {
+                    repeatStop[0] = true;
+                    try { session.cancelGenerateResponseAsync(); }
+                    catch (RuntimeException | LinkageError ignored) { }
+                }
             });
             String raw = await(session, result, cancel, start, onTimeout);
             long elapsed = SystemClock.elapsedRealtimeNanos() - start;
@@ -136,6 +146,7 @@ final class BenchBackend implements AutoCloseable {
             boolean matched = raw.startsWith(streamed.toString());
             return new Output(raw, TimeUnit.NANOSECONDS.toMillis(elapsed), matched ? firstTextMs[0] : -1,
                     matched ? streamingRate(raw, chunks) : -1,
+                    repeatStop[0] ? "重复生成异常" : "",
                     matched ? Collections.unmodifiableList(chunks) : Collections.emptyList());
         }
     }
