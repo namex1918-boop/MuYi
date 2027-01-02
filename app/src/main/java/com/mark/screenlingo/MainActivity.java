@@ -40,6 +40,7 @@ public final class MainActivity extends AppCompatActivity {
     static final String PREFS = "settings";
     static final int OVERLAY = 10, PROJECTION = 11, NOTIFY = 12, AUDIO = 13, IMPORT_MODEL = 14, IMPORT_BACKGROUND = 15, EXPORT_LOG=16;
     private static final int HOME=0, TRANSLATE=1, SETTINGS=2, API_LIST=3, API_EDIT=4, ABOUT=5, SET_LANGUAGE=6, SET_APPEARANCE=7, SET_SUBTITLE=8, SET_MODELS=9, SET_AUDIO=10, SET_PRIVACY=11, WELCOME=12, LOCAL_CHAT=13, DIAGNOSTICS=14, SET_TTS=15;
+    private static final int BENCH = 16;
     static volatile boolean ownUiVisible;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, homeSummary, screenResult, voiceResult, engineSummary;
@@ -64,6 +65,7 @@ public final class MainActivity extends AppCompatActivity {
     private Button welcomeNext;
     private com.example.liquidglass.LiquidGlassView newChatGlass;
     private boolean importing, testing, testingLocal, importingBackground, starting;
+    private BenchPanel benchPanel;
     private SpeechModels.Download speechDownload;
     private SpeechModels.Pack downloadingPack;
     private int speechProgress;
@@ -176,7 +178,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onSaveInstanceState(Bundle state){state.putInt("page",currentPage==LOCAL_CHAT?HOME:currentPage);state.putInt("detail_return",detailReturnPage);
         state.putInt("api_editor", apiEditor);
         if (scroll != null && settingsSurface(currentPage)) detailScroll.put(currentPage, scroll.getScrollY());
-        int[] offsets = new int[SET_TTS + 1];
+        int[] offsets = new int[BENCH + 1];
         for (int i = 0; i < offsets.length; i++) offsets[i] = detailScroll.get(i);
         state.putIntArray("detail_scroll", offsets);state.putIntArray("back_pages",backPages.stream().mapToInt(Integer::intValue).toArray());state.putString("active_history",history.active);state.putString("draft",manualBusy&&pendingRetry==null?pendingOriginal:manualDraft);state.putString("manualStatus",manualBusy?"":manualStatus);super.onSaveInstanceState(state);}
     private File historyFile(){return new File(getFilesDir(),"translation_history.bin");}
@@ -185,6 +187,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean historyAvailable(){if(!manualBusy)return true;Toast.makeText(this,"请等待当前翻译完成",Toast.LENGTH_SHORT).show();return false;}
     private void switchSession(String id){if(!historyAvailable())return;history.open(id);syncConversation();manualDraft="";manualStatus="";manualResult="";saveHistory();showHome();}
     private void showPage(int index){
+        if (index == BENCH) { showBench(); return; }
         if(index==WELCOME)showWelcome();else if(index==TRANSLATE)showTranslate();else if(index==SETTINGS)showSettings();else if(index==API_EDIT&&apiEditor>=0&&apiEditor<providerNames.length)editApi(apiEditor);else if(index==API_LIST||index==API_EDIT)apiPage();else if(index==ABOUT)aboutPage();else if(index>=SET_LANGUAGE&&index<=SET_PRIVACY)showSettingsDetail(index);else if(index==SET_TTS)showTtsSettings();else if(index==DIAGNOSTICS)showDiagnostics();else showHome();
     }
     private void ensureShell(int index){
@@ -227,6 +230,10 @@ public final class MainActivity extends AppCompatActivity {
     }
     private LinearLayout shell(String heading,int index){
         if(tts!=null)tts.stop();
+        if (currentPage == BENCH && index != BENCH && benchPanel != null) {
+            benchPanel.detach();
+            benchPanel = null;
+        }
         int previous=currentPage,oldScroll=scroll==null?0:scroll.getScrollY();
         if (scroll != null && settingsSurface(previous)) detailScroll.put(previous, oldScroll);
         if(root!=null&&!poppingPage&&previous!=index){
@@ -1266,7 +1273,7 @@ public final class MainActivity extends AppCompatActivity {
         if(!source.isChineseScript()&&engine==0&&!offlineReady(sourceIndex)){
             manualStatus=offlineUnavailable();updateManualUi();return;
         }
-        if(!source.isChineseScript()&&engine==1&&(testingLocal||importing||(CaptureService.running&&selectedEngine()==1))){
+        if(!source.isChineseScript()&&engine==1&&(testingLocal||importing||BenchRunner.active()||(CaptureService.running&&selectedEngine()==1))){
             manualStatus="本地模型正忙，请先停止屏幕翻译或等待模型任务完成";updateManualUi();return;
         }
         String key=!source.isChineseScript()&&engine==2?ApiKeys.read(prefs.getString("ai_key","")):"";
@@ -1446,7 +1453,7 @@ public final class MainActivity extends AppCompatActivity {
         idleStatus="";showTranslate();
     }
     private boolean locked(){return CaptureService.running||starting||stoppingCapture||askingCapture||otherTaskLocked();}
-    private boolean otherTaskLocked(){return importing||testingLocal||manualLocal!=null||modelDownload>=0||removingSpeechModel;}
+    private boolean otherTaskLocked(){return importing||testingLocal||manualLocal!=null||modelDownload>=0||removingSpeechModel||BenchRunner.active();}
     private boolean canSwitchCaptureMode(){return !askingCapture && !stoppingCapture && !otherTaskLocked();}
 
     private void stopCapture() {
@@ -2026,10 +2033,392 @@ public final class MainActivity extends AppCompatActivity {
                 final boolean passed=success;LocalModels.markChat(this,entry,passed);ui.post(()->{testingLocal=false;if(!isDestroyed()){dialogTest.setEnabled(true);localResult.setText(passed?"模型测试通过":"模型未通过对话测试");}});
             });
         });
+        gap(local, 12);
+        menuRow(local, "模型能力评测", "MuYi Bench · 离线阅读理解和翻译", this::showBench);
         importFile.setOnClickListener(v->{if(locked()){Toast.makeText(this,"请先停止翻译",Toast.LENGTH_SHORT).show();return;}new AlertDialog.Builder(this).setTitle("导入本地模型？")
             .setMessage("本地生成式翻译会增加 CPU/GPU 和内存负载，大模型可能显著增加耗电、发热和存储占用。较长时间翻译时建议优先使用 Google ML Kit，或者降低扫描频率。导入后可随时切回其他引擎。")
             .setNegativeButton("取消",null).setPositiveButton("继续导入",(d,w)->{if(locked())return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(intent,IMPORT_MODEL);}).show();});
     }
+    private void showBench() {
+        if (benchPanel != null) benchPanel.detach();
+        benchPanel = new BenchPanel(shell("模型能力评测", BENCH));
+        benchPanel.read();
+    }
+
+    private final class BenchPanel implements BenchRunner.Observer {
+        private final File file = new File(getFilesDir(), "muyi-bench.bin");
+        private final LinearLayout result;
+        private final TextView notice;
+        private final ProgressBar progress;
+        private final Button choose, startBench, stability, cancel, resume;
+        private final java.util.Set<String> expanded = new java.util.HashSet<>();
+        private LocalModels.Entry model = LocalModels.selected(MainActivity.this);
+        private BenchRunner runner;
+        private List<BenchHistory.Run> runs = java.util.Collections.emptyList();
+        private BenchHistory.Run selected;
+        private int readGeneration;
+        private final Runnable whenStopped = () -> read();
+
+        BenchPanel(LinearLayout content) {
+            LinearLayout group = card();
+            content.addView(group);
+            group.addView(text("MuYi Bench", 19, ink, true));
+            group.addView(text("六道离线题 · 样本有限，仅反映本次中文阅读理解和翻译表现。", 14, muted, false));
+            gap(group, 10);
+            choose = button(model == null ? "尚未导入本地模型" : model.label, false);
+            choose.setOnClickListener(v -> chooseModel());
+            group.addView(choose);
+            gap(group, 8);
+            startBench = button("开始能力评测", true);
+            startBench.setOnClickListener(v -> launch(false));
+            group.addView(startBench);
+            gap(group, 8);
+            stability = button("稳定性测试 · 3 轮", false);
+            stability.setOnClickListener(v -> new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("开始稳定性测试？").setMessage("将串行执行 18 次推理。轮间间隔 2 秒，设备发热严重时会暂停。")
+                    .setPositiveButton("开始", (dialog, which) -> launch(true)).setNegativeButton("取消", null).show());
+            group.addView(stability);
+            gap(group, 10);
+            notice = text("", 14, ink, false);
+            notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            group.addView(notice);
+            progress = bar(100, 0);
+            group.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
+            progress.setVisibility(View.GONE);
+            cancel = button("取消测试", false);
+            resume = button("继续测试", true);
+            cancel.setOnClickListener(v -> {
+                if (runner != null) runner.cancel(false);
+                cancel.setEnabled(false);
+                resume.setVisibility(View.GONE);
+            });
+            resume.setOnClickListener(v -> { if (runner != null) runner.resume(); });
+            group.addView(cancel);
+            group.addView(resume);
+            cancel.setVisibility(View.GONE);
+            resume.setVisibility(View.GONE);
+            gap(content, 12);
+            result = column();
+            content.addView(result);
+            controls();
+        }
+
+        private boolean current() { return benchPanel == this && !isDestroyed() && currentPage == BENCH; }
+
+        void read() {
+            if (!current()) return;
+            controls();
+            if (BenchRunner.active() && runner == null) {
+                notice.setText("正在等待前一轮释放本地推理资源…");
+                ui.removeCallbacks(whenStopped);
+                ui.postDelayed(whenStopped, 800);
+                return;
+            }
+            int request = ++readGeneration;
+            BenchRecords.read(file, (history, error) -> {
+                if (!current() || request != readGeneration) return;
+                if (error != null) notice.setText(error);
+                else {
+                    if (runner == null) notice.setText("");
+                    updateHistory(history, selected == null ? "" : selected.id);
+                }
+            });
+        }
+
+        void detach() {
+            ++readGeneration;
+            ui.removeCallbacks(whenStopped);
+            if (runner != null) {
+                runner.cancel(true);
+                runner = null;
+            }
+            progress.setVisibility(View.GONE);
+            cancel.setVisibility(View.GONE);
+            resume.setVisibility(View.GONE);
+        }
+
+        private void controls() {
+            boolean idle = runner == null && !BenchRunner.active();
+            choose.setEnabled(idle && !LocalModels.entries(MainActivity.this).isEmpty());
+            startBench.setEnabled(idle && model != null);
+            stability.setEnabled(idle && model != null);
+        }
+
+        private void chooseModel() {
+            List<LocalModels.Entry> choices = LocalModels.entries(MainActivity.this);
+            String[] labels = choices.stream().map(entry -> entry.label).toArray(String[]::new);
+            new AlertDialog.Builder(MainActivity.this).setTitle("选择评测模型")
+                    .setItems(labels, (dialog, index) -> {
+                        model = choices.get(index);
+                        choose.setText(model.label);
+                        controls();
+                    }).show();
+        }
+
+        private void launch(boolean stable) {
+            if (locked() || manualBusy || LocalInference.busy()) {
+                notice.setText("请等待其他翻译或模型任务完成。");
+                return;
+            }
+            if (model == null || !model.file.isFile()) {
+                notice.setText("请先导入或重新选择要评测的模型。");
+                return;
+            }
+            ++readGeneration;
+            selected = null;
+            expanded.clear();
+            render();
+            runner = new BenchRunner(MainActivity.this, model, stable, file, this);
+            progress.setProgress(0);
+            progress.setVisibility(View.VISIBLE);
+            cancel.setVisibility(View.VISIBLE);
+            cancel.setEnabled(true);
+            resume.setVisibility(View.GONE);
+            notice.setText(getString(R.string.bench_preparing, model.label));
+            controls();
+            runner.start();
+        }
+
+        @Override public void progress(int done, int total, String message, boolean paused, boolean canResume) {
+            if (!current() || runner == null) return;
+            progress.setProgress(Math.round(100f * done / total), true);
+            notice.setText(getString(R.string.bench_model_status, model.label, message));
+            resume.setVisibility(paused ? View.VISIBLE : View.GONE);
+            resume.setEnabled(canResume);
+        }
+
+        @Override public void finished(BenchHistory.Run run, List<BenchHistory.Run> history, String error) {
+            if (!current()) return;
+            runner = null;
+            progress.setVisibility(View.GONE);
+            cancel.setVisibility(View.GONE);
+            resume.setVisibility(View.GONE);
+            notice.setText(error == null ? run.status : run.status + " · " + error);
+            selected = run;
+            if (history != null) runs = history;
+            controls();
+            render();
+        }
+
+        private ProgressBar bar(int max, int value) {
+            ProgressBar metric = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+            metric.setMax(max);
+            metric.setProgress(value);
+            metric.setProgressTintList(ColorStateList.valueOf(green));
+            return metric;
+        }
+
+        private void updateHistory(List<BenchHistory.Run> history, String id) {
+            runs = history;
+            for (BenchHistory.Run run : runs) if (run.id.equals(id)) { selected = run; break; }
+            render();
+        }
+
+        private void render() {
+            result.removeAllViews();
+            if (selected != null) showReport(selected);
+            LinearLayout group = card();
+            result.addView(group);
+            group.addView(text("评测历史", 17, ink, true));
+            if (runs.isEmpty()) group.addView(text("暂无评测记录", 14, muted, false));
+            for (boolean stable : new boolean[]{false, true}) {
+                boolean first = true;
+                for (BenchHistory.Run run : runs) {
+                    if (run.stable != stable) continue;
+                    if (first) {
+                        group.addView(text(stable ? "稳定性测试" : "标准评测", 14, muted, true));
+                        first = false;
+                    }
+                    menuRow(group, run.modelLabel, date(run.dateMs) + " · " + run.status, () -> {
+                        selected = run;
+                        expanded.clear();
+                        render();
+                        result.post(() -> { if (current() && scroll != null) scroll.smoothScrollTo(0, result.getTop()); });
+                    });
+                    divider(group);
+                }
+            }
+        }
+
+        private void showReport(BenchHistory.Run run) {
+            LinearLayout report = card();
+            result.addView(report);
+            report.addView(text(run.modelLabel + " · " + (run.stable ? "稳定性测试" : "标准评测"), 18, ink, true));
+            report.addView(text(date(run.dateMs) + " · " + run.status + "\n" + run.suite + " · 量化 " + run.quantization, 13, muted, false));
+            report.addView(text(run.config, 13, muted, false));
+            report.addView(text("总耗时 " + seconds(run.elapsedMs) + "（含加载、轮次间隔及温控等待）\n加载 "
+                    + seconds(run.loadMs) + " · 轮次间隔 " + seconds(run.gapMs) + " · 热暂停等待 "
+                    + seconds(run.thermalMs) + "\n最高热状态 " + heat(run.maxThermal), 13, muted, false));
+            for (int round = 0; round < (run.stable ? 3 : 1); round++) {
+                gap(report, 8);
+                if (run.stable) report.addView(text("第 " + (round + 1) + " 轮", 15, ink, true));
+                report.addView(text(BenchSummary.averages(run, round), 15, ink, true));
+                report.addView(text(metrics(run, round), 13, muted, false));
+                for (BenchHistory.Trial trial : run.trials) if (trial.round == round) showTrial(report, run, trial);
+            }
+            if (run.stable) showRoundChanges(report, run);
+            gap(report, 10);
+            Button retry = button("重新测试", false);
+            retry.setOnClickListener(v -> {
+                for (LocalModels.Entry entry : LocalModels.entries(MainActivity.this)) {
+                    if (entry.id.equals(run.modelId) && LocalModels.fingerprint(entry).equals(run.modelFingerprint)) {
+                        model = entry;
+                        choose.setText(entry.label);
+                        launch(run.stable);
+                        return;
+                    }
+                }
+                Toast.makeText(MainActivity.this, "历史对应的模型文件已变更或移除，请重新选择模型。", Toast.LENGTH_LONG).show();
+            });
+            report.addView(retry);
+            if (runs.size() > 1) {
+                Button compare = button("比较历史结果", false);
+                compare.setOnClickListener(v -> compare(run));
+                report.addView(compare);
+            }
+            gap(result, 12);
+        }
+
+        private void showTrial(LinearLayout report, BenchHistory.Run run, BenchHistory.Trial trial) {
+            BenchQuestions.Question question = BenchQuestions.VERSION.equals(run.suite) && trial.index >= 0
+                    && trial.index < BenchQuestions.ALL.size() ? BenchQuestions.ALL.get(trial.index) : null;
+            String key = run.id + "/" + trial.round + "/" + trial.index;
+            BenchSummary.Score score = question == null ? null : BenchSummary.score(trial, question);
+            String subtitle = !trial.error.isEmpty() ? trial.error : score == null ? "历史记录" : score.label();
+            if (score != null && !score.failed) {
+                ProgressBar meter = bar(100, (int) Math.round(score.total()));
+                meter.setContentDescription(subtitle);
+                report.addView(meter, new LinearLayout.LayoutParams(-1, dp(6)));
+            }
+            LinearLayout details = column();
+            menuRow(report, question == null ? "题目 " + (trial.index + 1) : question.title, subtitle, () -> {
+                if (expanded.remove(key)) details.setVisibility(View.GONE);
+                else {
+                    expanded.add(key);
+                    if (details.getChildCount() == 0) fillTrial(details, run, trial, question, key);
+                    details.setVisibility(View.VISIBLE);
+                }
+            });
+            report.addView(details);
+            details.setVisibility(expanded.contains(key) ? View.VISIBLE : View.GONE);
+            if (expanded.contains(key)) fillTrial(details, run, trial, question, key);
+            divider(report);
+        }
+
+        private void fillTrial(LinearLayout details, BenchHistory.Run run, BenchHistory.Trial trial,
+                               BenchQuestions.Question question, String key) {
+            if (trial.durationMs >= 0) details.addView(text("计入模板的输入保守估算 " + trial.inputTokens
+                    + " Tokens · 推理 " + seconds(trial.durationMs), 13, muted, false));
+            if (question != null) details.addView(selectable("题目\n" + question.prompt));
+            if (!trial.error.isEmpty()) { details.addView(text(trial.error, 14, muted, false)); return; }
+            BenchScoring.Result output = question == null ? null : BenchScoring.analyze(question, trial.raw);
+            if (output != null && !output.ambiguous) details.addView(selectable("正式回答\n" + output.answer));
+            TextView raw = selectable(trial.raw.isEmpty() ? "（没有输出）" : trial.raw);
+            raw.setVisibility(View.GONE);
+            menuRow(details, "模型原始回答", "含模型生成的完整文本", () -> raw.setVisibility(raw.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            details.addView(raw);
+            if (output != null && !output.thought.isEmpty()) {
+                TextView thought = selectable(output.thought);
+                thought.setVisibility(View.GONE);
+                menuRow(details, "思考内容", "默认折叠", () -> thought.setVisibility(thought.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+                details.addView(thought);
+            }
+            if (question == null) return;
+            details.addView(selectable("参考答案\n" + question.reference));
+            for (int i = 0; i < question.criteria.size() && i < trial.marks.size(); i++) {
+                int markIndex = i;
+                BenchQuestions.Criterion criterion = question.criteria.get(i);
+                BenchHistory.Mark mark = trial.marks.get(i);
+                String auto = mark.autoLevel < 0 ? mark.status : mark.status + " · "
+                        + BenchSummary.amount(criterion.points * mark.autoLevel / 2.0) + " 分";
+                String reviewed = mark.manualLevel < 0 ? "" : " · 人工 "
+                        + BenchSummary.amount(criterion.points * mark.manualLevel / 2.0) + " 分";
+                menuRow(details, criterion.label + "（" + criterion.points + " 分）", auto + reviewed + "\n" + mark.reason,
+                        () -> review(run, trial, markIndex, key));
+                divider(details);
+            }
+        }
+
+        private void review(BenchHistory.Run run, BenchHistory.Trial trial, int mark, String key) {
+            String[] choices = {"符合 · 满分", "部分符合 · 半分", "不符合 · 0 分", "恢复自动结果"};
+            new AlertDialog.Builder(MainActivity.this).setTitle("复核评分要点").setItems(choices, (dialog, choice) -> {
+                int level = choice == 3 ? -1 : 2 - choice;
+                ++readGeneration;
+                BenchRecords.review(file, run.id, trial.round, trial.index, mark, level, (history, error) -> {
+                    if (!current()) return;
+                    if (error != null) notice.setText(error);
+                    else if (selected != null && selected.id.equals(run.id)) {
+                        expanded.add(key);
+                        updateHistory(history, run.id);
+                    } else updateHistory(history, selected == null ? "" : selected.id);
+                });
+            }).show();
+        }
+
+        private void compare(BenchHistory.Run base) {
+            List<BenchHistory.Run> candidates = new java.util.ArrayList<>();
+            for (BenchHistory.Run run : runs) if (!base.id.equals(run.id)) candidates.add(run);
+            String[] names = candidates.stream().map(run -> run.modelLabel + " · " + date(run.dateMs)).toArray(String[]::new);
+            new AlertDialog.Builder(MainActivity.this).setTitle("选择对比记录").setItems(names, (dialog, index) -> {
+                BenchHistory.Run other = candidates.get(index);
+                String note = BenchSummary.sameSetup(base, other) ? "含估算或人工复核的分数请结合评分来源比较。"
+                        : "题库、评测模式或推理配置不同，成绩可能不可直接比较。";
+                new AlertDialog.Builder(MainActivity.this).setTitle("评测比较")
+                        .setMessage(comparison(base) + "\n\n" + comparison(other) + "\n\n" + note)
+                        .setPositiveButton("关闭", null).show();
+            }).show();
+        }
+
+        private String comparison(BenchHistory.Run run) {
+            StringBuilder value = new StringBuilder(run.modelLabel);
+            for (int round = 0; round < (run.stable ? 3 : 1); round++) {
+                value.append('\n');
+                if (run.stable) value.append("第 ").append(round + 1).append(" 轮 · ");
+                value.append(BenchSummary.averages(run, round)).append('\n').append(metrics(run, round));
+            }
+            return value.toString();
+        }
+
+        private void showRoundChanges(LinearLayout report, BenchHistory.Run run) {
+            String speed = BenchSummary.pairedChange(run, 0, true);
+            String firstText = BenchSummary.pairedChange(run, 1, false);
+            String firstAnswer = BenchSummary.pairedChange(run, 2, false);
+            if (!speed.isEmpty()) report.addView(text("第 3 轮较第 1 轮生成速度下降比例 " + speed, 13, muted, false));
+            if (!firstText.isEmpty()) report.addView(text("第 3 轮较第 1 轮首段输出时间变化 " + firstText, 13, muted, false));
+            if (!firstAnswer.isEmpty()) report.addView(text("第 3 轮较第 1 轮首段正式答案时间变化 " + firstAnswer, 13, muted, false));
+        }
+
+        private TextView selectable(String content) {
+            TextView view = text(content, 14, ink, false);
+            view.setTextIsSelectable(true);
+            return view;
+        }
+
+        private String metrics(BenchHistory.Run run, int round) {
+            double speed = BenchSummary.average(run, round, 0);
+            double first = BenchSummary.average(run, round, 1);
+            double answer = BenchSummary.average(run, round, 2);
+            if (speed < 0 && first < 0 && answer < 0) return "尚无可显示的性能数据";
+            StringBuilder value = new StringBuilder();
+            if (speed >= 0) value.append("平均文本流速 ").append(BenchSummary.amount(speed)).append(" 字符/s\n");
+            if (first >= 0) value.append("平均首段输出 ").append(seconds(Math.round(first))).append('\n');
+            if (answer >= 0) value.append("平均首段正式答案 ").append(seconds(Math.round(answer)));
+            return value.toString().trim();
+        }
+
+        private String date(long millis) {
+            return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                    .format(new java.util.Date(millis));
+        }
+
+        private String seconds(long millis) { return millis < 0 ? "未知" : BenchSummary.amount(millis / 1000.0) + " 秒"; }
+
+        private String heat(int state) {
+            String[] labels = {"正常", "轻度", "中度", "严重", "危急", "紧急", "关机"};
+            return state >= 0 && state < labels.length ? labels[state] : "未知";
+        }
+    }
+
     private void confirmExternalDownload(String name,String url){
         new AlertDialog.Builder(this).setTitle("前往第三方网站？")
             .setMessage("即将离开幕译，前往 "+name+" 下载模型。下载、登录和文件安全由第三方网站负责；请核实模型来源、许可证及 .task 格式。本应用不会向该网站发送识别文字或 API 密钥。")
@@ -2326,15 +2715,22 @@ public final class MainActivity extends AppCompatActivity {
         else if(starting)setText(status,"正在启动…");
         else setText(status,idleStatus.isEmpty()?CaptureService.status:idleStatus);
     }
+    @Override protected void onStart() {
+        super.onStart();
+        if (benchPanel != null) benchPanel.read();
+    }
+
     @Override protected void onResume() {
         super.onResume();refreshOfflineModels();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this)); if(greeting!=null)greeting.setText(personalGreeting());if(composerGlow!=null)composerGlow.setActive(true);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));if(menuGlass!=null)menuGlass.setEnableDynamicBackground(interfaceStyle()==NavigationChrome.GLASS&&!prefs.getBoolean("glass_reduce_transparency",false)&&!com.example.liquidglass.GlassAccessibility.INSTANCE.prefersReducedTransparency(this));ownUiVisible=true; resumed = true; resumePermissionStart(); ui.removeCallbacks(refresh); ui.post(refresh);
     }
     @Override protected void onPause() { if(tts!=null)tts.stop();chatTaps.reset();if(newChatGlass!=null)newChatGlass.setEnableDynamicBackground(false);removeOptionsImmediately();removeDrawerImmediately();if(composerGlow!=null)composerGlow.setActive(false);if(homeGlass!=null)homeGlass.setEnableDynamicBackground(false);if(menuGlass!=null)menuGlass.setEnableDynamicBackground(false);ownUiVisible=false; resumed = false; ui.removeCallbacks(refresh);if(pageTransition!=null)pageTransition.finish(); super.onPause(); }
     @Override protected void onStop() {
         if(chatPage!=null)chatPage.session.suspend();
+        if (benchPanel != null) benchPanel.detach();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if (benchPanel != null) benchPanel.detach();
         if(tts!=null){tts.close();tts=null;}
         if(pageTransition!=null)pageTransition.finish();
         ui.removeCallbacks(refresh);++blurGeneration;if(blurJob!=null)blurJob.cancel(true);wallpaperWorker.shutdownNow();
